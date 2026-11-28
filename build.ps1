@@ -12,7 +12,9 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name Maz-Print-Client `
-    --collect-all pystray --collect-all PIL client_main.py
+    --collect-all pymupdf --collect-all pystray --collect-all PIL `
+    --hidden-import pythoncom --hidden-import pywintypes --hidden-import win32timezone `
+    client_main.py
 if ($LASTEXITCODE -ne 0) {
     throw "Build Maz-Print-Client gagal."
 }

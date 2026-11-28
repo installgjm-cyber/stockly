@@ -8,6 +8,7 @@ import socket
 import struct
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
@@ -17,6 +18,7 @@ from .protocol import MAX_DOCUMENT_BYTES
 
 PAIR_LIMIT = 5
 PAIR_WINDOW_SECONDS = 60
+CLIENT_ONLINE_SECONDS = 20
 
 
 class GatewayState:
@@ -36,6 +38,7 @@ class GatewayState:
         self._lock = threading.RLock()
         self._pair_attempts: dict[str, list[float]] = {}
         self._pending_jobs: dict[int, PrintJob] = {}
+        self._client_last_seen: dict[str, tuple[float, float]] = {}
 
     def log(self, message: str) -> None:
         self.logs.put(message[:300])
@@ -48,6 +51,29 @@ class GatewayState:
     def is_paired(self, ip: str) -> bool:
         with self._lock:
             return ip in self.paired_clients
+
+    def record_client_activity(self, ip: str) -> None:
+        with self._lock:
+            if ip in self.paired_clients:
+                self._client_last_seen[ip] = (time.monotonic(), time.time())
+
+    def get_clients(self) -> list[dict[str, str | bool | float | None]]:
+        now = time.monotonic()
+        with self._lock:
+            clients = []
+            for ip, name in sorted(
+                self.paired_clients.items(), key=lambda client: str(client[1]).casefold()
+            ):
+                last_seen = self._client_last_seen.get(ip)
+                clients.append({
+                    "name": str(name),
+                    "ip": ip,
+                    "online": bool(
+                        last_seen and now - last_seen[0] < CLIENT_ONLINE_SECONDS
+                    ),
+                    "last_seen": last_seen[1] if last_seen else None,
+                })
+            return clients
 
     def pair(self, ip: str, code: str, client_name: str) -> tuple[bool, str]:
         try:
@@ -67,6 +93,7 @@ class GatewayState:
             if not secrets.compare_digest(code, self.pairing_code):
                 return False, "Kode pairing tidak benar."
             self.paired_clients[ip] = client_name[:64] or ip
+            self._client_last_seen[ip] = (time.monotonic(), time.time())
         self.log(f"Client {client_name[:64]} ({ip}) berhasil dipasangkan.")
         return True, "Perangkat berhasil dipasangkan."
 
@@ -262,6 +289,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if self.path == "/api/status":
             if not self.state.is_paired(self.client_ip):
                 return self._send_json(403, {"error": "Perangkat belum dipasangkan."})
+            self.state.record_client_activity(self.client_ip)
             return self._send_json(200, {
                 "printer": self.state.printer_name,
                 "jobs": self.state.get_jobs(),
@@ -304,12 +332,15 @@ class GatewayHandler(BaseHTTPRequestHandler):
     def _upload_pdf(self) -> None:
         if not self.state.is_paired(self.client_ip):
             return self._send_json(403, {"error": "Client belum dipasangkan dengan server."})
+        self.state.record_client_activity(self.client_ip)
         if self.headers.get_content_type() != "application/pdf":
             return self._send_json(415, {"error": "Server hanya menerima dokumen PDF."})
         document = self._read_body(MAX_DOCUMENT_BYTES)
         if document is None:
             return
-        name = self.headers.get("X-Cetakku-Name", "Dokumen.pdf")
+        name = urllib.parse.unquote(
+            self.headers.get("X-Cetakku-Name", "Dokumen.pdf")
+        )
         if not document.startswith(b"%PDF-"):
             return self._send_json(400, {"error": "File yang dikirim bukan PDF yang valid."})
         try:
@@ -324,6 +355,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 f"IPP ditolak: alamat client {self.client_ip} belum dipasangkan."
             )
             return self._send_text(403, "Client belum dipasangkan.")
+        self.state.record_client_activity(self.client_ip)
         if self.headers.get_content_type() != "application/ipp":
             return self._send_text(415, "IPP content-type is required.")
         body = self._read_body(MAX_DOCUMENT_BYTES + 65536)
@@ -359,7 +391,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             job_name = request.text("job-name", "Cetak dari Windows")
             if not document_filetype(request.document):
                 message = (
-                    f"Format {document_format} berisi data yang bukan PDF/XPS. "
+                    f"Format {document_format} berisi data yang bukan PDF/XPS/JPEG. "
                     "Gunakan Kirim PDF di Maz-Print Client."
                 )
                 job = self.state.create_ipp_job(job_name, self.client_ip)
@@ -418,8 +450,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
             document_format = request.text("document-format", "application/octet-stream").lower()
             if not document_filetype(request.document):
                 message = (
-                    f"Format {document_format} berisi data yang bukan PDF/XPS. "
-                    "Driver cetak Windows harus mengirim PDF atau XPS."
+                    f"Format {document_format} berisi data yang bukan PDF/XPS/JPEG. "
+                    "Driver cetak Windows harus mengirim PDF, XPS, atau JPEG."
                 )
                 self.state.fail_ipp_document(job_id, self.client_ip, message)
                 return ipp.error_response(
@@ -427,7 +459,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     message
                 )
             if not request.boolean("last-document", True):
-                message = "Pekerjaan IPP multi-dokumen belum didukung; kirim satu dokumen PDF per pekerjaan."
+                message = "Pekerjaan IPP multi-dokumen belum didukung; kirim satu dokumen per pekerjaan."
                 self.state.fail_ipp_document(job_id, self.client_ip, message)
                 return ipp.error_response(request, ipp.STATUS_BAD_REQUEST, message)
             job = self.state.submit_ipp_document(job_id, self.client_ip, request.document)
@@ -468,7 +500,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if document_format not in (*ipp.DOCUMENT_FORMATS, "application/octet-stream"):
             return ipp.error_response(
                 request, ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED,
-                f"Format {document_format} tidak didukung; kirim PDF."
+                f"Format {document_format} tidak didukung; kirim PDF, XPS, atau JPEG."
             )
         return ipp.IPPResponse(request).finish()
 

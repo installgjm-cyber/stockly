@@ -64,6 +64,7 @@ class IPPProtocolTests(unittest.TestCase):
         self.assertIn(b"application/pdf", response)
         self.assertIn(b"application/vnd.ms-xpsdocument", response)
         self.assertIn(b"application/oxps", response)
+        self.assertIn(b"image/jpeg", response)
         self.assertNotIn(b"application/octet-stream", response)
 
 

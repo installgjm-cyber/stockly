@@ -38,6 +38,7 @@ DOCUMENT_FORMATS = (
     "application/pdf",
     "application/vnd.ms-xpsdocument",
     "application/oxps",
+    "image/jpeg",
 )
 ATTRS_CHARSET = ("attributes-charset", TAG_CHARSET, "utf-8")
 ATTRS_LANGUAGE = ("attributes-natural-language", TAG_LANGUAGE, "en")

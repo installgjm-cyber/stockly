@@ -3,6 +3,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import urllib.parse
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -72,23 +73,17 @@ def pair_with_host(address: HostAddress, code: str, client_name: str) -> None:
         raise GatewayError("Server tidak mengonfirmasi pairing.")
 
 
-def submit_pdf(address: HostAddress, path: str) -> str:
-    import os
-
-    size = os.path.getsize(path)
-    if not 0 < size <= MAX_DOCUMENT_BYTES:
+def submit_pdf(address: HostAddress, name: str, document: bytes) -> str:
+    if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
         raise ValueError("Ukuran PDF harus antara 1 byte dan 50 MB.")
-    with open(path, "rb") as document:
-        if document.read(5) != b"%PDF-":
-            raise ValueError("File yang dipilih bukan PDF yang valid.")
-        document.seek(0)
-        body = document.read(MAX_DOCUMENT_BYTES + 1)
+    if not document.startswith(b"%PDF-"):
+        raise ValueError("Dokumen yang dikirim bukan PDF yang valid.")
     request = urllib.request.Request(
         f"{address.base_url}/api/print",
-        data=body,
+        data=document,
         headers={
             "Content-Type": "application/pdf",
-            "X-Cetakku-Name": os.path.basename(path),
+            "X-Cetakku-Name": urllib.parse.quote(name, safe=""),
         },
         method="POST",
     )

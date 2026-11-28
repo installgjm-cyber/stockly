@@ -26,6 +26,8 @@ DMORIENT_LANDSCAPE = 2
 def document_filetype(document: bytes) -> str | None:
     if document.startswith(b"%PDF-"):
         return "pdf"
+    if document.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
     if not document.startswith(b"PK"):
         return None
     try:
@@ -75,7 +77,7 @@ class PrintQueue:
         if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
             raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
         if not document_filetype(document):
-            raise ValueError("Server hanya menerima dokumen PDF atau XPS.")
+            raise ValueError("Server hanya menerima dokumen PDF, XPS, atau JPEG.")
         job = self.reserve(name, client, source, orientation_requested)
         self.submit_reserved(job, document)
         return job
@@ -108,7 +110,7 @@ class PrintQueue:
         if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
             raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
         if not document_filetype(document):
-            raise ValueError("Server hanya menerima dokumen PDF atau XPS.")
+            raise ValueError("Server hanya menerima dokumen PDF, XPS, atau JPEG.")
         with self._lock:
             if job not in self.jobs or job.status != "Menunggu dokumen":
                 raise ValueError("Pekerjaan sudah dibatalkan atau tidak tersedia.")
@@ -376,7 +378,7 @@ def print_document(
     try:
         filetype = document_filetype(document)
         if filetype is None:
-            raise ValueError("Format dokumen bukan PDF atau XPS yang valid.")
+            raise ValueError("Format dokumen bukan PDF, XPS, atau JPEG yang valid.")
         document_file = fitz.open(stream=document, filetype=filetype)
     except Exception as error:
         raise ValueError(f"Dokumen cetak tidak dapat dibuka: {error}") from error

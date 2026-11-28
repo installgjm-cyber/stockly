@@ -6,6 +6,7 @@ import os
 import queue
 import threading
 import tkinter as tk
+from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
 
@@ -64,6 +65,7 @@ class HostApp:
         self.http_server: GatewayHTTPServer | None = None
         self.server_thread: threading.Thread | None = None
         self.is_running = False
+        self.client_last_seen: dict[str, float] = {}
         self.printers = installed_printers()
         configured_printer = self.config.get("printer", "")
         self.printer_var = tk.StringVar(value=configured_printer if configured_printer in self.printers else "")
@@ -159,9 +161,14 @@ class HostApp:
 
         jobs_card = ttk.Frame(outer, style="Card.TFrame", padding=14)
         jobs_card.pack(fill="both", expand=True)
-        ttk.Label(jobs_card, text="Status pekerjaan", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 8))
+        self.activity_tabs = ttk.Notebook(jobs_card)
+        self.activity_tabs.pack(fill="both", expand=True)
+        jobs_tab = ttk.Frame(self.activity_tabs)
+        self.clients_tab = ttk.Frame(self.activity_tabs)
+        self.activity_tabs.add(jobs_tab, text="Pekerjaan")
+        self.activity_tabs.add(self.clients_tab, text="Client (0)")
         columns = ("id", "name", "client", "status", "details")
-        self.jobs_view = ttk.Treeview(jobs_card, columns=columns, show="headings", height=10)
+        self.jobs_view = ttk.Treeview(jobs_tab, columns=columns, show="headings", height=10)
         for column, heading, width in (
             ("id", "ID", 60), ("name", "Dokumen", 260), ("client", "Client", 130),
             ("status", "Status", 115), ("details", "Detail", 170)
@@ -169,9 +176,22 @@ class HostApp:
             self.jobs_view.heading(column, text=heading)
             self.jobs_view.column(column, width=width, anchor="w")
         self.jobs_view.pack(fill="both", expand=True)
+        client_columns = ("name", "ip", "status", "last_seen")
+        self.clients_view = ttk.Treeview(
+            self.clients_tab, columns=client_columns, show="headings", height=10
+        )
+        for column, heading, width in (
+            ("name", "Nama laptop", 230),
+            ("ip", "Alamat IP", 150),
+            ("status", "Status", 100),
+            ("last_seen", "Terakhir aktif", 180),
+        ):
+            self.clients_view.heading(column, text=heading)
+            self.clients_view.column(column, width=width, anchor="w")
+        self.clients_view.pack(fill="both", expand=True)
         footer = ttk.Label(
             outer,
-            text="IPP menerima PDF/XPS dan meneruskannya melalui driver printer lokal; pengiriman langsung dari Client memakai PDF.",
+            text="Client bisa mengirim PDF, DOCX, XLSX, CSV, JPG, atau JPEG. Office diperlukan untuk DOCX/XLSX/CSV.",
             style="Muted.TLabel",
         )
         footer.pack(anchor="w", pady=(11, 0))
@@ -335,6 +355,42 @@ class HostApp:
                 except queue.Empty:
                     break
                 self.status_var.set(log_line)
+        if self.gateway:
+            clients = self.gateway.get_clients()
+            for client in clients:
+                if client["last_seen"] is not None:
+                    self.client_last_seen[client["ip"]] = client["last_seen"]
+        else:
+            clients = [
+                {
+                    "name": name,
+                    "ip": ip,
+                    "online": False,
+                    "last_seen": self.client_last_seen.get(ip),
+                }
+                for ip, name in sorted(
+                    self.paired_clients.items(), key=lambda client: str(client[1]).casefold()
+                )
+            ]
+        self.activity_tabs.tab(self.clients_tab, text=f"Client ({len(clients)})")
+        for item in self.clients_view.get_children():
+            self.clients_view.delete(item)
+        for client in clients:
+            last_seen = client["last_seen"]
+            last_seen_text = (
+                datetime.fromtimestamp(last_seen).strftime("%Y-%m-%d %H:%M:%S")
+                if last_seen is not None
+                else "Belum ada heartbeat"
+            )
+            self.clients_view.insert(
+                "", "end",
+                values=(
+                    client["name"],
+                    client["ip"],
+                    "Online" if client["online"] else "Offline",
+                    last_seen_text,
+                ),
+            )
         self.root.after(1200, self._refresh_ui)
 
     def close(self) -> None:

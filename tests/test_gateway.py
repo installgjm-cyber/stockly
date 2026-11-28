@@ -43,6 +43,37 @@ class GatewayTests(unittest.TestCase):
         finally:
             state.print_queue._queue.put(None)
 
+    def test_client_list_marks_recent_heartbeat_online_and_stale_client_offline(self):
+        state = GatewayState("Test printer", paired_clients={"192.168.1.20": "client"})
+        try:
+            with patch("maz_print.server.time.monotonic", return_value=100):
+                self.assertFalse(state.get_clients()[0]["online"])
+                state.record_client_activity("192.168.1.20")
+                self.assertTrue(state.get_clients()[0]["online"])
+            with patch("maz_print.server.time.monotonic", return_value=121):
+                self.assertFalse(state.get_clients()[0]["online"])
+        finally:
+            state.print_queue._queue.put(None)
+
+    def test_status_request_records_client_heartbeat(self):
+        state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
+        server = GatewayHTTPServer(("127.0.0.1", 0), state)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        try:
+            connection.request("GET", "/api/status")
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual(response.status, 200)
+            self.assertTrue(state.get_clients()[0]["online"])
+        finally:
+            connection.close()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+            state.print_queue._queue.put(None)
+
     def test_ipp_attributes_and_pdf_job_are_served_to_paired_client(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
         with patch("maz_print.printing.print_document") as print_document:

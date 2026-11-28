@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from .documents import SUPPORTED_EXTENSIONS, convert_to_pdf
 from .protocol import (
     GatewayError,
     HostAddress,
@@ -169,7 +170,12 @@ class ClientApp:
         self.host_var = tk.StringVar(value=self.config.get("host", ""))
         self.code_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Belum terhubung")
-        self.selected_pdf = tk.StringVar(value="Belum ada PDF dipilih")
+        selected_document = self.config.get(
+            "selected_document", self.config.get("selected_pdf", "")
+        )
+        self.selected_document = tk.StringVar(
+            value=selected_document or "Belum ada dokumen dipilih"
+        )
         self.printer_status = tk.StringVar(value="Printer Windows belum diperiksa")
         self.legacy_autostart_enabled = is_autostart_enabled(LEGACY_APP_ID)
         self.autostart_var = tk.BooleanVar(
@@ -252,11 +258,16 @@ class ClientApp:
 
         upload = ttk.Frame(outer, style="Card.TFrame", padding=16)
         upload.pack(fill="both", expand=True)
-        ttk.Label(upload, text="Kirim PDF dari aplikasi Maz-Print", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(upload, text="Pilih dokumen PDF maksimal 50 MB. Pekerjaan akan masuk ke antrean laptop server.", style="Muted.TLabel").grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 11))
-        ttk.Button(upload, text="Pilih PDF…", command=self.choose_pdf).grid(row=2, column=0, sticky="w")
-        ttk.Button(upload, text="Kirim untuk dicetak", style="Primary.TButton", command=self.send_pdf).grid(row=2, column=1, sticky="e")
-        ttk.Label(upload, textvariable=self.selected_pdf, style="Muted.TLabel", wraplength=530).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        ttk.Label(upload, text="Kirim dokumen untuk dicetak", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            upload,
+            text="PDF, DOCX, XLSX, CSV, JPG, JPEG · maksimal 50 MB. Microsoft Office diperlukan untuk DOCX/XLSX/CSV.",
+            style="Muted.TLabel",
+            wraplength=530,
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 11))
+        ttk.Button(upload, text="Pilih dokumen…", command=self.choose_document).grid(row=2, column=0, sticky="w")
+        ttk.Button(upload, text="Kirim untuk dicetak", style="Primary.TButton", command=self.send_document).grid(row=2, column=1, sticky="e")
+        ttk.Label(upload, textvariable=self.selected_document, style="Muted.TLabel", wraplength=530).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
         upload.columnconfigure(0, weight=1)
         upload.columnconfigure(1, weight=1)
 
@@ -306,7 +317,7 @@ class ClientApp:
             return
         self.status_var.set(f"Terhubung ke {address.host}. Server menyimpan IP client ini untuk akses cetak.")
         self.code_var.set("")
-        messagebox.showinfo("Pairing berhasil", "Client terdaftar. Anda dapat memasang antrean IPP atau mengirim PDF.")
+        messagebox.showinfo("Pairing berhasil", "Client terdaftar. Anda dapat memasang antrean IPP atau mengirim dokumen.")
 
     def install_printer(self) -> None:
         try:
@@ -342,30 +353,36 @@ class ClientApp:
         else:
             messagebox.showerror("Maz-Print Client", message)
 
-    def choose_pdf(self) -> None:
+    def choose_document(self) -> str | None:
         path = filedialog.askopenfilename(
-            title="Pilih dokumen PDF",
-            filetypes=[("Dokumen PDF", "*.pdf")],
+            title="Pilih dokumen untuk dicetak",
+            filetypes=[
+                ("Dokumen didukung", " ".join(f"*{extension}" for extension in sorted(SUPPORTED_EXTENSIONS))),
+                ("Semua file", "*.*"),
+            ],
         )
         if path:
-            self.config["selected_pdf"] = path
-            self.selected_pdf.set(path)
+            self.config["selected_document"] = path
+            self.selected_document.set(path)
+            return path
+        return None
 
-    def send_pdf(self) -> None:
-        path = self.config.get("selected_pdf", "")
+    def send_document(self) -> None:
+        path = self.config.get(
+            "selected_document", self.config.get("selected_pdf", "")
+        )
         if not path or not Path(path).is_file():
-            path = filedialog.askopenfilename(title="Pilih dokumen PDF", filetypes=[("Dokumen PDF", "*.pdf")])
+            path = self.choose_document()
             if not path:
                 return
-            self.config["selected_pdf"] = path
-            self.selected_pdf.set(path)
         try:
             address = self._address()
             if not self.config.get("paired"):
                 raise GatewayError("Hubungkan client menggunakan kode pairing sebelum mengirim pekerjaan.")
-            job_id = submit_pdf(address, path)
-        except (ValueError, OSError, GatewayError) as error:
-            messagebox.showerror("Gagal mengirim PDF", str(error))
+            pdf = convert_to_pdf(path)
+            job_id = submit_pdf(address, Path(path).name, pdf)
+        except (ValueError, OSError, RuntimeError, GatewayError) as error:
+            messagebox.showerror("Gagal mengirim dokumen", str(error))
             return
         messagebox.showinfo("Pekerjaan dikirim", f"Pekerjaan #{job_id} telah diterima oleh laptop server.")
         self._refresh_status()

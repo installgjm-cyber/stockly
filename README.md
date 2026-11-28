@@ -5,7 +5,7 @@ Maz-Print menyediakan dua aplikasi Windows untuk menggunakan printer Epson L3210
 - `Maz-Print-Server.exe` dijalankan di laptop yang tersambung USB ke printer.
 - `Maz-Print-Client.exe` dijalankan pada laptop pengguna.
 
-Maz-Print **tidak memakai Windows printer sharing/SMB**. Host menerima pekerjaan melalui aplikasi sendiri dan menyediakan antrean jaringan IPP; client memasang antrean IPP Windows supaya printer muncul pada dialog **Print**. Aplikasi client juga dapat mengirim file PDF langsung.
+Maz-Print **tidak memakai Windows printer sharing/SMB**. Host menerima pekerjaan melalui aplikasi sendiri dan menyediakan antrean jaringan IPP; client memasang antrean IPP Windows supaya printer muncul pada dialog **Print**. Aplikasi client dapat mengirim PDF, DOCX, XLSX, CSV, JPG, dan JPEG langsung.
 
 ## Membangun executable
 
@@ -41,7 +41,9 @@ Executable ini belum ditandatangani dengan sertifikat code-signing, sehingga Win
 4. Jalankan client sebagai administrator saat memilih **Pasang printer IPP**. Pada Windows 11 yang menyediakan `Add-Printer -IppURL`, antrean dipasang otomatis; ini tidak memasang driver Epson di setiap client.
 5. Pada Windows 10 yang tidak menyediakan pemasangan IPP otomatis, client membuka pengaturan printer. Coba tambahkan URL `http://ALAMAT-SERVER:8765/ipp/print` menggunakan opsi printer Internet/IPP dan driver **Microsoft IPP Class Driver**. Jangan pilih koneksi SMB. Jika versi Windows tidak menerima URL itu, gunakan pengiriman PDF di bawah.
 6. Untuk mencetak dari Word atau aplikasi Windows setelah antrean berhasil dipasang, pilih **Maz-Print - Epson L3210** di dialog **Print**.
-7. Alternatif yang didukung tanpa pemasangan antrean: pilih **Pilih PDF** di client dan kirim dokumen langsung ke server.
+7. Alternatif yang didukung tanpa pemasangan antrean: pilih dokumen di aplikasi client dan kirim langsung ke server. PDF dan gambar JPEG diproses langsung; DOCX memerlukan Microsoft Word dan XLSX/CSV memerlukan Microsoft Excel pada laptop client. File Office dikonversi lokal menjadi PDF sebelum dikirim.
+
+Pada aplikasi Server, tab **Client** menampilkan nama laptop dan alamat IP yang telah dipasangkan. Status **Online** berarti aplikasi Client mengirim heartbeat dalam 20 detik terakhir; client yang tidak aktif akan tampil **Offline** namun tetap terdaftar.
 
 Saat aplikasi berjalan di system tray, klik kanan ikonnya untuk membuka aplikasi atau memilih **Keluar**. Memilih Keluar menghentikan proses; aplikasi akan berjalan lagi saat login Windows berikutnya jika mulai otomatis aktif.
 
@@ -50,18 +52,18 @@ Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reserv
 ## Jika status pekerjaan "Menunggu dokumen"
 
 1. Tutup Maz-Print Server melalui menu ikon tray → **Keluar**, lalu jalankan versi Server terbaru. Pastikan server menggunakan port `8765`.
-2. Kirim ulang pekerjaan dan lihat kolom **Detail** di daftar pekerjaan server. Versi terbaru membaca body IPP `Content-Length` maupun `chunked`, menerima PDF yang ditandai `application/octet-stream`, dan menampilkan alasan jika client mengirim format selain PDF.
-3. Jika detail menyebut format seperti PWG Raster, XPS, atau PCL, driver IPP client mengirim format yang belum dapat dikonversi oleh Maz-Print. Untuk sementara, ekspor dokumen sebagai PDF lalu kirim dari **Maz-Print Client**. Hindari mengulang job yang sama karena setiap percobaan masuk sebagai pekerjaan baru.
+2. Kirim ulang pekerjaan dan lihat kolom **Detail** di daftar pekerjaan server. Server mendeteksi PDF, XPS/OXPS, dan JPEG dari konten yang diterima; format IPP yang tidak didukung menampilkan alasan kegagalan.
+3. Jika driver IPP client mengirim format yang belum didukung, ekspor dokumen sebagai PDF lalu kirim dari aplikasi Client. Hindari mengulang job yang sama karena setiap percobaan masuk sebagai pekerjaan baru.
 
 ## Dukungan dan batasan versi awal
 
 - Server dan client: Windows 10/11, pada jaringan lokal privat. Pemasangan otomatis printer IPP tersedia pada versi Windows yang menyediakan parameter `Add-Printer -IppURL`; pada Windows 10, pemasangan URL lewat UI harus dikonfirmasi di perangkat target.
-- Server menggunakan antrean/driver printer Epson yang telah terpasang secara lokal untuk mencetak hasil PDF.
+- Server menggunakan antrean/driver printer Epson yang telah terpasang secara lokal untuk mencetak hasil PDF/XPS/JPEG.
 - Orientasi portrait/landscape mengikuti atribut IPP dari client; jika tidak dikirim, orientasi disimpulkan dari ukuran halaman PDF. Properti printer selain orientasi menggunakan default driver pada laptop server. Atur ukuran kertas dan properti default printer Epson di laptop server.
 - Mulai otomatis memakai registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` untuk akun Windows saat ini; executable disalin ke `%LOCALAPPDATA%\Programs\Maz-Print`. Menonaktifkan opsi startup menghentikan peluncuran otomatis, sedangkan memilih **Keluar** dari tray menghentikan sesi saat ini.
 - Versi Maz-Print memindahkan konfigurasi lama CetakKu secara otomatis dan memperbarui entri mulai otomatis saat aplikasi baru dijalankan. Client dapat memasang antrean baru bernama **Maz-Print - Epson L3210**; antrean CetakKu lama dibersihkan setelah antrean baru berhasil tersedia.
-- Jalur aplikasi client menerima PDF berukuran sampai 50 MB dan maksimal 300 halaman.
-- Antrean IPP menerima PDF dan paket XPS/OXPS yang dapat dibaca MuPDF. Perilaku dialog Print bergantung pada format yang dikirim Windows IPP Class Driver; format yang tidak dikenali ditolak. Sebagai alternatif, ekspor dokumen ke PDF lalu gunakan pengiriman PDF dari aplikasi client.
+- Jalur aplikasi client menerima PDF, DOCX, XLSX, CSV, JPG, dan JPEG hingga 50 MB; hasil konversi dibatasi maksimal 300 halaman. DOCX/XLSX/CSV memerlukan Microsoft Office terpasang di laptop client.
+- Antrean IPP menerima PDF, XPS/OXPS, dan JPEG. Perilaku dialog Print bergantung pada format yang dikirim Windows IPP Class Driver; format yang tidak dikenali ditolak.
 - Untuk memeriksa antrean Windows yang berstatus Error, lihat kolom Detail job di server. Format yang tidak didukung dicatat sebagai job Gagal beserta nama formatnya; permintaan IPP dari alamat client yang belum dipasangkan dicatat pada status server.
 - Versi awal belum menemukan host otomatis, belum menggunakan TLS, dan pairing IPP membatasi client berdasarkan alamat IP lokal yang terdaftar. Gunakan hanya pada jaringan privat tepercaya; jangan lakukan port-forwarding ke internet atau jalankan pada Wi-Fi publik.
 - Pengujian end-to-end dengan printer USB Epson L3210 dan pemasangan IPP pada 10 laptop Windows 10/11 perlu dilakukan di jaringan pengguna. Lingkungan build tidak memiliki printer tersebut; karena itu dukungan dialog Print pada Windows 10 belum terverifikasi.
@@ -69,7 +71,7 @@ Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reserv
 ## Struktur pengembangan
 
 - `maz_print\host_app.py`: UI dan konfigurasi laptop server.
-- `maz_print\client_app.py`: pairing, pengiriman PDF, dan pemasangan antrean IPP Windows.
+- `maz_print\client_app.py`, `maz_print\documents.py`: pairing, konversi dokumen lokal, pengiriman, dan pemasangan antrean IPP Windows.
 - `maz_print\server.py`, `maz_print\ipp.py`: gateway HTTP/IPP, pairing, serta antrean.
 - `maz_print\printing.py`: render PDF dan kirim halaman ke driver printer Windows lokal.
 - `tests\`: pengujian parser IPP, pairing, dan penerimaan pekerjaan.
