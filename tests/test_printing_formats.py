@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import pymupdf as fitz
 
 from maz_print.documents import _office_to_pdf, convert_to_pdf
-from maz_print.printing import document_filetype
+from maz_print.printing import describe_document_payload, document_filetype
 
 
 class PrintingFormatTests(unittest.TestCase):
@@ -136,6 +136,20 @@ class PrintingFormatTests(unittest.TestCase):
 
     def test_rejects_unrecognized_octet_stream(self):
         self.assertIsNone(document_filetype(b"\x01\x02\x03not a print document"))
+
+    def test_identifies_common_raster_signatures_without_exposing_document_data(self):
+        self.assertEqual(
+            describe_document_payload(b"RaS2" + b"\x00" * 24),
+            "PWG Raster (RaS2)",
+        )
+        self.assertEqual(
+            describe_document_payload(b"UNIRAST\x00" + b"\x00" * 24),
+            "URF raster",
+        )
+        self.assertEqual(
+            describe_document_payload(b"private printable text"),
+            "format tidak dikenal",
+        )
 
 
 if __name__ == "__main__":

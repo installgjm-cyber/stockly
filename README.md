@@ -52,7 +52,7 @@ Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reserv
 ## Jika status pekerjaan "Menunggu dokumen"
 
 1. Tutup Maz-Print Server melalui menu ikon tray → **Keluar**, lalu jalankan versi Server terbaru. Pastikan server menggunakan port `8765`.
-2. Kirim ulang pekerjaan dan lihat kolom **Detail** di daftar pekerjaan server. Server mendeteksi PDF, XPS/OXPS, dan JPEG dari konten yang diterima; format IPP yang tidak didukung menampilkan alasan kegagalan.
+2. Kirim ulang pekerjaan dan lihat kolom **Detail** di daftar pekerjaan server. Untuk format IPP yang ditolak, Detail menampilkan format/signature yang dikenali dan ukuran payload, tanpa mencatat isi dokumen.
 3. Jika driver IPP client mengirim format yang belum didukung, ekspor dokumen sebagai PDF lalu kirim dari aplikasi Client. Hindari mengulang job yang sama karena setiap percobaan masuk sebagai pekerjaan baru.
 
 ## Dukungan dan batasan versi awal
@@ -64,7 +64,7 @@ Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reserv
 - Versi Maz-Print memindahkan konfigurasi lama CetakKu secara otomatis dan memperbarui entri mulai otomatis saat aplikasi baru dijalankan. Client dapat memasang antrean baru bernama **Maz-Print - Epson L3210**; antrean CetakKu lama dibersihkan setelah antrean baru berhasil tersedia.
 - Jalur aplikasi client menerima PDF, DOCX, XLSX, CSV, JPG, dan JPEG hingga 50 MB; hasil konversi dibatasi maksimal 300 halaman. DOCX/XLSX/CSV memerlukan Microsoft Office terpasang di laptop client.
 - Antrean IPP menerima PDF, XPS/OXPS, dan JPEG. Perilaku dialog Print bergantung pada format yang dikirim Windows IPP Class Driver; format yang tidak dikenali ditolak.
-- Untuk memeriksa antrean Windows yang berstatus Error, lihat kolom Detail job di server. Format yang tidak didukung dicatat sebagai job Gagal beserta nama formatnya; permintaan IPP dari alamat client yang belum dipasangkan dicatat pada status server.
+- Untuk memeriksa antrean Windows yang berstatus Error, lihat kolom Detail job di server. Format yang tidak didukung dicatat sebagai job Gagal beserta MIME, signature yang dikenali, dan ukuran payload; isi dokumen tidak dicatat.
 - Versi awal belum menemukan host otomatis, belum menggunakan TLS, dan pairing IPP membatasi client berdasarkan alamat IP lokal yang terdaftar. Gunakan hanya pada jaringan privat tepercaya; jangan lakukan port-forwarding ke internet atau jalankan pada Wi-Fi publik.
 - Pengujian end-to-end dengan printer USB Epson L3210 dan pemasangan IPP pada 10 laptop Windows 10/11 perlu dilakukan di jaringan pengguna. Lingkungan build tidak memiliki printer tersebut; karena itu dukungan dialog Print pada Windows 10 belum terverifikasi.
 

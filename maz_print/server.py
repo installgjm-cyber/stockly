@@ -13,12 +13,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
 from . import ipp
-from .printing import PrintJob, PrintQueue, document_filetype
+from .printing import (
+    PrintJob,
+    PrintQueue,
+    describe_document_payload,
+    document_filetype,
+)
 from .protocol import MAX_DOCUMENT_BYTES
 
 PAIR_LIMIT = 5
 PAIR_WINDOW_SECONDS = 60
 CLIENT_ONLINE_SECONDS = 20
+
+
+def _unsupported_ipp_document_message(
+    document_format: str, document: bytes
+) -> str:
+    return (
+        f"Format {document_format} berisi {describe_document_payload(document)} "
+        f"({len(document)} byte), belum didukung. Maz-Print menerima PDF, "
+        "XPS/OXPS, dan JPEG melalui IPP."
+    )
 
 
 class GatewayState:
@@ -390,9 +405,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
             document_format = request.text("document-format", "application/octet-stream").lower()
             job_name = request.text("job-name", "Cetak dari Windows")
             if not document_filetype(request.document):
-                message = (
-                    f"Format {document_format} berisi data yang bukan PDF/XPS/JPEG. "
-                    "Gunakan Kirim PDF di Maz-Print Client."
+                message = _unsupported_ipp_document_message(
+                    document_format, request.document
                 )
                 job = self.state.create_ipp_job(job_name, self.client_ip)
                 self.state.fail_ipp_document(job.job_id, self.client_ip, message)
@@ -449,9 +463,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
             job_id = request.integer("job-id")
             document_format = request.text("document-format", "application/octet-stream").lower()
             if not document_filetype(request.document):
-                message = (
-                    f"Format {document_format} berisi data yang bukan PDF/XPS/JPEG. "
-                    "Driver cetak Windows harus mengirim PDF, XPS, atau JPEG."
+                message = _unsupported_ipp_document_message(
+                    document_format, request.document
                 )
                 self.state.fail_ipp_document(job_id, self.client_ip, message)
                 return ipp.error_response(

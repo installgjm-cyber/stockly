@@ -43,6 +43,35 @@ def document_filetype(document: bytes) -> str | None:
     return None
 
 
+def describe_document_payload(document: bytes) -> str:
+    filetype = document_filetype(document)
+    if filetype == "pdf":
+        return "PDF"
+    if filetype == "xps":
+        return "XPS/OXPS"
+    if filetype == "jpeg":
+        return "JPEG"
+    if document.startswith((b"RaS2", b"RaS3")):
+        return f"PWG Raster ({document[:4].decode('ascii')})"
+    if document.startswith(b"UNIRAST"):
+        return "URF raster"
+    if document.startswith(b") HP-PCL XL;"):
+        return "PCL XL"
+    if document.startswith(b"\x1b%-12345X"):
+        return "PJL/PCL"
+    if document.startswith(b"\x1bE"):
+        return "PCL"
+    if document.startswith(b"%!PS"):
+        return "PostScript"
+    if document.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "PNG"
+    if document.startswith((b"II*\x00", b"MM\x00*")):
+        return "TIFF"
+    if document.startswith(b"PK"):
+        return "paket ZIP non-XPS"
+    return "format tidak dikenal"
+
+
 @dataclass
 class PrintJob:
     job_id: int

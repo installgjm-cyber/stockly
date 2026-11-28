@@ -182,6 +182,7 @@ class GatewayTests(unittest.TestCase):
                 job = state.get_jobs()[0]
                 self.assertEqual(job["status"], "Gagal")
                 self.assertIn("application/vnd.ms-xpsdocument", job["error"])
+                self.assertIn("format tidak dikenal (9 byte)", job["error"])
             finally:
                 connection.close()
                 server.shutdown()
