@@ -6,6 +6,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
+import pymupdf as fitz
+
 from maz_print import ipp
 from maz_print.server import GatewayHTTPServer, GatewayState
 
@@ -74,7 +76,7 @@ class GatewayTests(unittest.TestCase):
             thread.join(timeout=5)
             state.print_queue._queue.put(None)
 
-    def test_ipp_attributes_and_pdf_job_are_served_to_paired_client(self):
+    def test_ipp_attributes_and_pdf_and_png_jobs_are_served_to_paired_client(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
         with patch("maz_print.printing.print_document") as print_document:
             server = GatewayHTTPServer(("127.0.0.1", 0), state)
@@ -126,6 +128,32 @@ class GatewayTests(unittest.TestCase):
                 state.print_queue._queue.join()
                 print_document.assert_called_once_with(PDF, "Test printer", "test.pdf", 4)
                 self.assertEqual(state.print_queue.get_job(job_id).status, "Selesai")
+
+                image = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 8, 8), False)
+                image.clear_with(255)
+                png = image.tobytes("png")
+                png_request = ipp_request(
+                    ipp.OP_PRINT_JOB,
+                    12,
+                    [
+                        (ipp.TAG_MIME, "document-format", b"image/png"),
+                        (ipp.TAG_NAME, "job-name", b"test.png"),
+                    ],
+                    png,
+                )
+                connection.request(
+                    "POST", "/ipp/print", body=png_request,
+                    headers={"Content-Type": "application/ipp"},
+                )
+                response = connection.getresponse()
+                png_result = ipp.parse_request(response.read())
+                self.assertEqual(response.status, 200)
+                self.assertEqual(png_result.operation, ipp.STATUS_OK)
+                state.print_queue._queue.join()
+                self.assertEqual(
+                    print_document.call_args_list[-1].args,
+                    (png, "Test printer", "test.png", None),
+                )
             finally:
                 connection.close()
                 server.shutdown()

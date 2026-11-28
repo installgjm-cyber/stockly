@@ -24,6 +24,16 @@ class PrintingFormatTests(unittest.TestCase):
         self.assertEqual(document_filetype(xps_buffer.getvalue()), "xps")
         self.assertEqual(document_filetype(image.tobytes("jpg")), "jpeg")
 
+    def test_auto_detects_mupdf_supported_png_documents(self):
+        image = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 8, 8), False)
+        image.clear_with(255)
+        png = image.tobytes("png")
+
+        self.assertEqual(document_filetype(png), "mupdf")
+        self.assertEqual(describe_document_payload(png), "PNG")
+        with fitz.open(stream=png) as document:
+            self.assertEqual(document.page_count, 1)
+
     def test_jpeg_file_is_converted_to_a_single_page_pdf(self):
         image = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 8, 8), False)
         image.clear_with(255)
@@ -149,6 +159,10 @@ class PrintingFormatTests(unittest.TestCase):
         self.assertEqual(
             describe_document_payload(b"private printable text"),
             "format tidak dikenal",
+        )
+        self.assertEqual(
+            describe_document_payload(b"PK\x03\x04invalid archive"),
+            "paket ZIP non-XPS",
         )
 
 

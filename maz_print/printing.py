@@ -28,18 +28,23 @@ def document_filetype(document: bytes) -> str | None:
         return "pdf"
     if document.startswith(b"\xff\xd8\xff"):
         return "jpeg"
-    if not document.startswith(b"PK"):
-        return None
+    if document.startswith(b"PK"):
+        try:
+            with ZipFile(BytesIO(document)) as package:
+                parts = {name.casefold() for name in package.namelist()}
+        except BadZipFile:
+            parts = set()
+        if "[content_types].xml" in parts and any(
+            name.rsplit("/", 1)[-1] == "fixeddocumentsequence.fdseq"
+            for name in parts
+        ):
+            return "xps"
     try:
-        with ZipFile(BytesIO(document)) as package:
-            parts = {name.casefold() for name in package.namelist()}
-    except BadZipFile:
-        return None
-    if "[content_types].xml" in parts and any(
-        name.rsplit("/", 1)[-1] == "fixeddocumentsequence.fdseq"
-        for name in parts
-    ):
-        return "xps"
+        with fitz.open(stream=document) as detected:
+            if detected.page_count:
+                return "mupdf"
+    except fitz.FileDataError:
+        pass
     return None
 
 
@@ -67,6 +72,8 @@ def describe_document_payload(document: bytes) -> str:
         return "PNG"
     if document.startswith((b"II*\x00", b"MM\x00*")):
         return "TIFF"
+    if filetype == "mupdf":
+        return "dokumen yang dapat dibaca MuPDF"
     if document.startswith(b"PK"):
         return "paket ZIP non-XPS"
     return "format tidak dikenal"
@@ -106,7 +113,7 @@ class PrintQueue:
         if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
             raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
         if not document_filetype(document):
-            raise ValueError("Server hanya menerima dokumen PDF, XPS, atau JPEG.")
+            raise ValueError("Dokumen tidak dapat dibaca oleh renderer Maz-Print.")
         job = self.reserve(name, client, source, orientation_requested)
         self.submit_reserved(job, document)
         return job
@@ -139,7 +146,7 @@ class PrintQueue:
         if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
             raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
         if not document_filetype(document):
-            raise ValueError("Server hanya menerima dokumen PDF, XPS, atau JPEG.")
+            raise ValueError("Dokumen tidak dapat dibaca oleh renderer Maz-Print.")
         with self._lock:
             if job not in self.jobs or job.status != "Menunggu dokumen":
                 raise ValueError("Pekerjaan sudah dibatalkan atau tidak tersedia.")
@@ -407,8 +414,11 @@ def print_document(
     try:
         filetype = document_filetype(document)
         if filetype is None:
-            raise ValueError("Format dokumen bukan PDF, XPS, atau JPEG yang valid.")
-        document_file = fitz.open(stream=document, filetype=filetype)
+            raise ValueError("Format dokumen tidak didukung atau tidak valid.")
+        if filetype == "mupdf":
+            document_file = fitz.open(stream=document)
+        else:
+            document_file = fitz.open(stream=document, filetype=filetype)
     except Exception as error:
         raise ValueError(f"Dokumen cetak tidak dapat dibuka: {error}") from error
     if document_file.page_count < 1 or document_file.page_count > MAX_PAGES:

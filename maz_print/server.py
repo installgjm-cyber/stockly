@@ -32,7 +32,7 @@ def _unsupported_ipp_document_message(
     return (
         f"Format {document_format} berisi {describe_document_payload(document)} "
         f"({len(document)} byte), belum didukung. Maz-Print menerima PDF, "
-        "XPS/OXPS, dan JPEG melalui IPP."
+        "XPS/OXPS, JPEG, PNG, serta format yang dapat dibaca MuPDF melalui IPP."
     )
 
 
@@ -513,7 +513,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if document_format not in (*ipp.DOCUMENT_FORMATS, "application/octet-stream"):
             return ipp.error_response(
                 request, ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED,
-                f"Format {document_format} tidak didukung; kirim PDF, XPS, atau JPEG."
+                f"Format {document_format} tidak didukung; kirim PDF, XPS, JPEG, atau PNG."
             )
         return ipp.IPPResponse(request).finish()
 

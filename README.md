@@ -58,12 +58,12 @@ Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reserv
 ## Dukungan dan batasan versi awal
 
 - Server dan client: Windows 10/11, pada jaringan lokal privat. Pemasangan otomatis printer IPP tersedia pada versi Windows yang menyediakan parameter `Add-Printer -IppURL`; pada Windows 10, pemasangan URL lewat UI harus dikonfirmasi di perangkat target.
-- Server menggunakan antrean/driver printer Epson yang telah terpasang secara lokal untuk mencetak hasil PDF/XPS/JPEG.
+- Server menggunakan antrean/driver printer Epson yang telah terpasang secara lokal untuk mencetak hasil PDF/XPS/JPEG/PNG dan dokumen lain yang dapat dibaca MuPDF.
 - Orientasi portrait/landscape mengikuti atribut IPP dari client; jika tidak dikirim, orientasi disimpulkan dari ukuran halaman PDF. Properti printer selain orientasi menggunakan default driver pada laptop server. Atur ukuran kertas dan properti default printer Epson di laptop server.
 - Mulai otomatis memakai registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` untuk akun Windows saat ini; executable disalin ke `%LOCALAPPDATA%\Programs\Maz-Print`. Menonaktifkan opsi startup menghentikan peluncuran otomatis, sedangkan memilih **Keluar** dari tray menghentikan sesi saat ini.
 - Versi Maz-Print memindahkan konfigurasi lama CetakKu secara otomatis dan memperbarui entri mulai otomatis saat aplikasi baru dijalankan. Client dapat memasang antrean baru bernama **Maz-Print - Epson L3210**; antrean CetakKu lama dibersihkan setelah antrean baru berhasil tersedia.
 - Jalur aplikasi client menerima PDF, DOCX, XLSX, CSV, JPG, dan JPEG hingga 50 MB; hasil konversi dibatasi maksimal 300 halaman. DOCX/XLSX/CSV memerlukan Microsoft Office terpasang di laptop client.
-- Antrean IPP menerima PDF, XPS/OXPS, dan JPEG. Perilaku dialog Print bergantung pada format yang dikirim Windows IPP Class Driver; format yang tidak dikenali ditolak.
+- Antrean IPP menerima PDF, XPS/OXPS, JPEG, PNG, dan otomatis mencoba format dokumen lain yang dapat dibaca MuPDF. Perilaku dialog Print tetap bergantung pada format yang dikirim Windows IPP Class Driver; format yang tidak dikenal renderer ditolak.
 - Untuk memeriksa antrean Windows yang berstatus Error, lihat kolom Detail job di server. Format yang tidak didukung dicatat sebagai job Gagal beserta MIME, signature yang dikenali, dan ukuran payload; isi dokumen tidak dicatat.
 - Versi awal belum menemukan host otomatis, belum menggunakan TLS, dan pairing IPP membatasi client berdasarkan alamat IP lokal yang terdaftar. Gunakan hanya pada jaringan privat tepercaya; jangan lakukan port-forwarding ke internet atau jalankan pada Wi-Fi publik.
 - Pengujian end-to-end dengan printer USB Epson L3210 dan pemasangan IPP pada 10 laptop Windows 10/11 perlu dilakukan di jaringan pengguna. Lingkungan build tidak memiliki printer tersebut; karena itu dukungan dialog Print pada Windows 10 belum terverifikasi.
