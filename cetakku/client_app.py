@@ -13,8 +13,12 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from .protocol import GatewayError, HostAddress, PRINTER_QUEUE_NAME, pair_with_host, parse_host, submit_pdf
+from .startup import disable_autostart, enable_autostart, is_autostart_enabled
+from .tray import create_tray
 
 APP_TITLE = "CetakKu Client"
+APP_ID = "CetakKuClient"
+EXECUTABLE_NAME = "CetakKu-Client.exe"
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "CetakKu"
 CONFIG_FILE = CONFIG_DIR / "client.json"
 
@@ -128,19 +132,30 @@ def fetch_status(address: HostAddress) -> dict:
 
 
 class ClientApp:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, background: bool = False):
         self.root = root
         self.root.title(APP_TITLE)
         self.root.geometry("680x535")
         self.root.minsize(580, 475)
         self.root.configure(bg="#f4f6fb")
         self.config = load_config()
+        self.background = background
         self.host_var = tk.StringVar(value=self.config.get("host", ""))
         self.code_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Belum terhubung")
         self.selected_pdf = tk.StringVar(value="Belum ada PDF dipilih")
         self.printer_status = tk.StringVar(value="Printer Windows belum diperiksa")
+        self.autostart_var = tk.BooleanVar(value=is_autostart_enabled(APP_ID))
         self._build_ui()
+        self.tray_icon = create_tray(
+            APP_TITLE,
+            show=lambda: self.root.after(0, self.show_window),
+            quit_app=lambda: self.root.after(0, self.quit_app),
+        )
+        self.tray_icon.run_detached()
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+        if self.background:
+            self.root.withdraw()
         self.root.after(5000, self._refresh_status)
 
     def _build_ui(self) -> None:
@@ -176,6 +191,21 @@ class ClientApp:
         ttk.Label(pairing, textvariable=self.status_var, style="Muted.TLabel").grid(row=3, column=0, columnspan=3, sticky="w", pady=(10, 0))
         pairing.columnconfigure(0, weight=1)
 
+        startup = ttk.Frame(outer, style="Card.TFrame", padding=(16, 11))
+        startup.pack(fill="x", pady=(0, 12))
+        ttk.Checkbutton(
+            startup,
+            text="Jalankan otomatis saat login Windows dan tetap di system tray",
+            variable=self.autostart_var,
+            command=self.toggle_autostart,
+        ).pack(anchor="w")
+        ttk.Label(
+            startup,
+            text="Tutup jendela untuk menyembunyikan aplikasi. Klik ikon CetakKu di system tray untuk membukanya kembali.",
+            style="Muted.TLabel",
+            wraplength=560,
+        ).pack(anchor="w", pady=(5, 0))
+
         printer = ttk.Frame(outer, style="Card.TFrame", padding=16)
         printer.pack(fill="x", pady=(0, 12))
         ttk.Label(printer, text="Cetak dari aplikasi Windows", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
@@ -201,6 +231,20 @@ class ClientApp:
 
     def _address(self) -> HostAddress:
         return parse_host(self.host_var.get())
+
+    def toggle_autostart(self) -> None:
+        try:
+            if self.autostart_var.get():
+                enable_autostart(APP_ID, EXECUTABLE_NAME, "--background")
+                self.status_var.set("Mulai otomatis aktif · berjalan di system tray")
+            else:
+                disable_autostart(APP_ID)
+                self.status_var.set("Mulai otomatis dinonaktifkan")
+            self.config["autostart"] = self.autostart_var.get()
+            save_config(self.config)
+        except (OSError, RuntimeError) as error:
+            self.autostart_var.set(not self.autostart_var.get())
+            messagebox.showerror("CetakKu Client", str(error))
 
     def pair(self) -> None:
         try:
@@ -292,19 +336,32 @@ class ClientApp:
                 self.status_var.set("Server belum dapat dijangkau. Periksa jaringan dan pastikan server berjalan.")
         self.root.after(5000, self._refresh_status)
 
+    def close(self) -> None:
+        self.root.withdraw()
+        self.status_var.set("CetakKu Client berjalan di system tray")
+
+    def show_window(self) -> None:
+        self.root.deiconify()
+        self.root.lift()
+
+    def quit_app(self) -> None:
+        self.tray_icon.stop()
+        self.root.destroy()
+
 
 def main() -> None:
     if os.name != "nt":
         raise SystemExit("CetakKu Client hanya mendukung Windows.")
     parser = argparse.ArgumentParser(description=APP_TITLE)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--background", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         parse_host("127.0.0.1")
         return
     root = tk.Tk()
     try:
-        ClientApp(root)
+        ClientApp(root, background=args.background)
     except Exception as error:
         messagebox.showerror(APP_TITLE, str(error))
         root.destroy()

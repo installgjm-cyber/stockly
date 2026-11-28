@@ -31,16 +31,19 @@ Executable ini belum ditandatangani dengan sertifikat code-signing, sehingga Win
 2. Jalankan `CetakKu-Server.exe`, pilih antrean lokal Epson L3210, lalu klik **Jalankan server**.
 3. Jika Windows Firewall meminta izin, izinkan CetakKu hanya pada jaringan **Private**.
 4. Catat alamat IPv4 dan kode pairing yang ditampilkan. Bagikan hanya ke laptop client yang dipercaya.
-5. Biarkan aplikasi server terbuka, laptop menyala, dan printer terhubung untuk menerima pekerjaan.
+5. Centang **Mulai otomatis saat login Windows** untuk menjalankan server di background setiap kali pengguna login. Tutup jendela server untuk menyembunyikannya ke system tray; pilih **Keluar** dari menu ikon tray jika ingin menghentikan server.
 
 ## Menyiapkan setiap laptop client
 
 1. Pastikan laptop tersambung ke jaringan privat/router yang sama.
 2. Jalankan `CetakKu-Client.exe`, masukkan alamat server dan kode pairing, lalu klik **Hubungkan**.
-3. Jalankan client sebagai administrator saat memilih **Pasang printer IPP**. Pada Windows 11 yang menyediakan `Add-Printer -IppURL`, antrean dipasang otomatis; ini tidak memasang driver Epson di setiap client.
-4. Pada Windows 10 yang tidak menyediakan pemasangan IPP otomatis, client membuka pengaturan printer. Coba tambahkan URL `http://ALAMAT-SERVER:8765/ipp/print` menggunakan opsi printer Internet/IPP dan driver **Microsoft IPP Class Driver**. Jangan pilih koneksi SMB. Jika versi Windows tidak menerima URL itu, gunakan pengiriman PDF di bawah.
-5. Untuk mencetak dari Word atau aplikasi Windows setelah antrean berhasil dipasang, pilih **CetakKu - Epson L3210** di dialog **Print**.
-6. Alternatif yang didukung tanpa pemasangan antrean: pilih **Pilih PDF** di client dan kirim dokumen langsung ke server.
+3. Centang **Jalankan otomatis saat login Windows dan tetap di system tray** supaya client standby di background. Client akan tersimpan di profil pengguna dan dijalankan kembali saat login.
+4. Jalankan client sebagai administrator saat memilih **Pasang printer IPP**. Pada Windows 11 yang menyediakan `Add-Printer -IppURL`, antrean dipasang otomatis; ini tidak memasang driver Epson di setiap client.
+5. Pada Windows 10 yang tidak menyediakan pemasangan IPP otomatis, client membuka pengaturan printer. Coba tambahkan URL `http://ALAMAT-SERVER:8765/ipp/print` menggunakan opsi printer Internet/IPP dan driver **Microsoft IPP Class Driver**. Jangan pilih koneksi SMB. Jika versi Windows tidak menerima URL itu, gunakan pengiriman PDF di bawah.
+6. Untuk mencetak dari Word atau aplikasi Windows setelah antrean berhasil dipasang, pilih **CetakKu - Epson L3210** di dialog **Print**.
+7. Alternatif yang didukung tanpa pemasangan antrean: pilih **Pilih PDF** di client dan kirim dokumen langsung ke server.
+
+Saat aplikasi berjalan di system tray, klik kanan ikonnya untuk membuka aplikasi atau memilih **Keluar**. Memilih Keluar menghentikan proses; aplikasi akan berjalan lagi saat login Windows berikutnya jika mulai otomatis aktif.
 
 Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reservasi DHCP di router disarankan.
 
@@ -48,6 +51,7 @@ Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reserv
 
 - Server dan client: Windows 10/11, pada jaringan lokal privat. Pemasangan otomatis printer IPP tersedia pada versi Windows yang menyediakan parameter `Add-Printer -IppURL`; pada Windows 10, pemasangan URL lewat UI harus dikonfirmasi di perangkat target.
 - Server menggunakan antrean/driver printer Epson yang telah terpasang secara lokal untuk mencetak hasil PDF.
+- Mulai otomatis memakai registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` untuk akun Windows saat ini; executable disalin ke `%LOCALAPPDATA%\Programs\CetakKu`. Menonaktifkan opsi startup menghentikan peluncuran otomatis, sedangkan memilih **Keluar** dari tray menghentikan sesi saat ini.
 - Jalur aplikasi client menerima PDF berukuran sampai 50 MB dan maksimal 300 halaman.
 - Antrean IPP saat ini mengiklankan dan menerima `application/pdf`. Perilaku dialog Print bergantung pada format yang dikirim Windows IPP Class Driver. Jika driver client mengirim format selain PDF, job IPP akan ditolak; gunakan pengiriman PDF dari aplikasi client.
 - Versi awal belum menemukan host otomatis, belum menggunakan TLS, dan pairing IPP membatasi client berdasarkan alamat IP lokal yang terdaftar. Gunakan hanya pada jaringan privat tepercaya; jangan lakukan port-forwarding ke internet atau jalankan pada Wi-Fi publik.

@@ -12,8 +12,12 @@ from tkinter import messagebox, ttk
 from .printing import installed_printers
 from .server import GatewayHTTPServer, GatewayState, local_ipv4_addresses
 from .protocol import PORT
+from .startup import disable_autostart, enable_autostart, is_autostart_enabled
+from .tray import create_tray
 
 APP_TITLE = "CetakKu Server"
+APP_ID = "CetakKuServer"
+EXECUTABLE_NAME = "CetakKu-Server.exe"
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "CetakKu"
 CONFIG_FILE = CONFIG_DIR / "host.json"
 
@@ -38,13 +42,14 @@ def save_config(value: dict) -> None:
 
 
 class HostApp:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, background: bool = False):
         self.root = root
         self.root.title(APP_TITLE)
         self.root.geometry("760x610")
         self.root.minsize(650, 520)
         self.root.configure(bg="#f4f6fb")
         self.config = load_config()
+        self.background = background
         self.gateway: GatewayState | None = None
         self.http_server: GatewayHTTPServer | None = None
         self.server_thread: threading.Thread | None = None
@@ -58,12 +63,23 @@ class HostApp:
             self.pairing_code = f"{secrets.randbelow(100_000_000):08d}"
         clients = self.config.get("paired_clients", {})
         self.paired_clients = clients if isinstance(clients, dict) else {}
+        self.autostart_var = tk.BooleanVar(value=is_autostart_enabled(APP_ID))
         self.status_var = tk.StringVar(value="Server belum dijalankan")
         self.network_var = tk.StringVar(value=self._address_text())
         self.code_var = tk.StringVar(value=self.pairing_code)
         self._build_ui()
+        self.tray_icon = create_tray(
+            APP_TITLE,
+            show=lambda: self.root.after(0, self.show_window),
+            quit_app=lambda: self.root.after(0, self.quit_app),
+            start=lambda: self.root.after(0, self.start_server),
+            stop=lambda: self.root.after(0, self.stop_server),
+        )
+        self.tray_icon.run_detached()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.after(500, self._refresh_ui)
+        if self.background:
+            self.root.after(700, self.start_in_background)
 
     def _build_ui(self) -> None:
         style = ttk.Style()
@@ -119,6 +135,12 @@ class HostApp:
         self.stop_button = ttk.Button(action_row, text="Hentikan server", command=self.stop_server, state="disabled")
         self.stop_button.pack(side="left", padx=(8, 0))
         ttk.Label(action_row, textvariable=self.status_var, style="Muted.TLabel").pack(side="right")
+        ttk.Checkbutton(
+            action_row,
+            text="Mulai otomatis saat login Windows",
+            variable=self.autostart_var,
+            command=self.toggle_autostart,
+        ).pack(side="left", padx=(14, 8))
 
         jobs_card = ttk.Frame(outer, style="Card.TFrame", padding=14)
         jobs_card.pack(fill="both", expand=True)
@@ -137,6 +159,28 @@ class HostApp:
             style="Muted.TLabel",
         )
         footer.pack(anchor="w", pady=(11, 0))
+        ttk.Label(
+            outer,
+            text="Tutup jendela untuk menyembunyikan ke system tray; pilih Keluar dari menu tray untuk menghentikan server.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(5, 0))
+
+    def toggle_autostart(self) -> None:
+        try:
+            if self.autostart_var.get():
+                enable_autostart(APP_ID, EXECUTABLE_NAME, "--background")
+                self.status_var.set("Mulai otomatis aktif · berjalan di system tray")
+            else:
+                disable_autostart(APP_ID)
+                self.status_var.set("Mulai otomatis dinonaktifkan")
+        except (OSError, RuntimeError) as error:
+            self.autostart_var.set(not self.autostart_var.get())
+            messagebox.showerror("CetakKu Server", str(error))
+            return
+
+    def start_in_background(self) -> None:
+        self.root.withdraw()
+        self.start_server()
 
     def _address_text(self) -> str:
         addresses = local_ipv4_addresses()
@@ -258,18 +302,23 @@ class HostApp:
         self.root.after(1200, self._refresh_ui)
 
     def close(self) -> None:
-        if self.is_running and not messagebox.askyesno(
-            "Hentikan server?",
-            "Aplikasi client tidak dapat mencetak saat server dihentikan. Tutup CetakKu Server?",
-        ):
-            return
+        self.root.withdraw()
+        self.status_var.set("CetakKu Server berjalan di system tray")
+
+    def show_window(self) -> None:
+        self.root.deiconify()
+        self.root.lift()
+
+    def quit_app(self) -> None:
         self.stop_server()
+        self.tray_icon.stop()
         self.root.destroy()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=APP_TITLE)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--background", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         if os.name != "nt":
@@ -281,7 +330,7 @@ def main() -> None:
         raise SystemExit("CetakKu Server hanya mendukung Windows.")
     root = tk.Tk()
     try:
-        HostApp(root)
+        HostApp(root, background=args.background)
     except Exception as error:
         messagebox.showerror(APP_TITLE, str(error))
         root.destroy()
