@@ -69,6 +69,13 @@ class PrintQueue:
             job.status = "Menunggu"
         self._queue.put(job)
 
+    def fail_reserved(self, job: PrintJob, message: str) -> None:
+        with self._lock:
+            if job not in self.jobs or job.status != "Menunggu dokumen":
+                return
+            job.status = "Gagal"
+            job.error = message[:250]
+
     def get_job(self, job_id: int) -> PrintJob | None:
         with self._lock:
             return next((job for job in self.jobs if job.job_id == job_id), None)
@@ -76,7 +83,7 @@ class PrintQueue:
     def cancel(self, job_id: int) -> bool:
         with self._lock:
             job = next((item for item in self.jobs if item.job_id == job_id), None)
-            if not job or job.status != "Menunggu":
+            if not job or job.status not in ("Menunggu", "Menunggu dokumen"):
                 return False
             job.status = "Dibatalkan"
             job.pdf = b""

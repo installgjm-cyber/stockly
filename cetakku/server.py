@@ -92,6 +92,15 @@ class GatewayState:
         self.log(f"Dokumen IPP diterima untuk pekerjaan #{job_id}.")
         return job
 
+    def fail_ipp_document(self, job_id: int, ip: str, message: str) -> None:
+        with self._lock:
+            self._expire_pending_jobs()
+            job = self._pending_jobs.pop(job_id, None)
+            if not job or job.client != self.paired_clients.get(ip, ip):
+                return
+            self.print_queue.fail_reserved(job, message)
+        self.log(f"Pekerjaan IPP #{job_id} gagal: {message}")
+
     def cancel_job(self, job_id: int) -> bool:
         with self._lock:
             job = self._pending_jobs.pop(job_id, None)
@@ -144,8 +153,11 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     def _content_length(self, maximum: int) -> int | None:
         raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            self._send_text(411, "Content-Length diperlukan.")
+            return None
         try:
-            length = int(raw_length or "0")
+            length = int(raw_length)
         except ValueError:
             self._send_text(400, "Content-Length tidak valid.")
             return None
@@ -153,6 +165,51 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._send_text(413, "Ukuran permintaan melewati batas.")
             return None
         return length
+
+    def _read_body(self, maximum: int) -> bytes | None:
+        transfer_encoding = self.headers.get("Transfer-Encoding", "").strip().lower()
+        if transfer_encoding:
+            if transfer_encoding != "chunked" or self.headers.get("Content-Length") is not None:
+                self._send_text(400, "Transfer-Encoding tidak didukung.")
+                return None
+            chunks = bytearray()
+            while True:
+                line = self.rfile.readline(4096)
+                if not line.endswith(b"\r\n"):
+                    self._send_text(400, "Chunked body tidak valid.")
+                    return None
+                size_text = line[:-2].split(b";", 1)[0].strip()
+                try:
+                    size = int(size_text, 16)
+                except ValueError:
+                    self._send_text(400, "Ukuran chunk tidak valid.")
+                    return None
+                if size < 0 or len(chunks) + size > maximum:
+                    self._send_text(413, "Ukuran permintaan melewati batas.")
+                    return None
+                if size == 0:
+                    trailer_size = 0
+                    while True:
+                        trailer = self.rfile.readline(4096)
+                        trailer_size += len(trailer)
+                        if not trailer.endswith(b"\r\n") or trailer_size > 65536:
+                            self._send_text(400, "Trailer chunked tidak valid.")
+                            return None
+                        if trailer == b"\r\n":
+                            return bytes(chunks)
+                chunk = self.rfile.read(size)
+                if len(chunk) != size or self.rfile.read(2) != b"\r\n":
+                    self._send_text(400, "Data chunk tidak lengkap.")
+                    return None
+                chunks.extend(chunk)
+        length = self._content_length(maximum)
+        if length is None:
+            return None
+        body = self.rfile.read(length)
+        if len(body) != length:
+            self._send_text(400, "Body permintaan tidak lengkap.")
+            return None
+        return body
 
     def _send_json(self, status: int, value: dict[str, object]) -> None:
         body = json.dumps(value, ensure_ascii=False).encode("utf-8")
@@ -209,11 +266,11 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return self._send_json(403, {"error": "Alamat client tidak valid."})
         if not address.is_private or address.is_loopback or address.is_link_local:
             return self._send_json(403, {"error": "Pairing hanya diizinkan dari jaringan lokal privat."})
-        length = self._content_length(4096)
-        if length is None:
+        body = self._read_body(4096)
+        if body is None:
             return
         try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            payload = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             return self._send_json(400, {"error": "Permintaan pairing tidak valid."})
         if not isinstance(payload, dict):
@@ -230,10 +287,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return self._send_json(403, {"error": "Client belum dipasangkan dengan server."})
         if self.headers.get_content_type() != "application/pdf":
             return self._send_json(415, {"error": "Server hanya menerima dokumen PDF."})
-        length = self._content_length(MAX_DOCUMENT_BYTES)
-        if length is None:
+        document = self._read_body(MAX_DOCUMENT_BYTES)
+        if document is None:
             return
-        document = self.rfile.read(length)
         name = self.headers.get("X-Cetakku-Name", "Dokumen.pdf")
         if not document.startswith(b"%PDF-"):
             return self._send_json(400, {"error": "File yang dikirim bukan PDF yang valid."})
@@ -248,14 +304,18 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return self._send_text(403, "Client belum dipasangkan.")
         if self.headers.get_content_type() != "application/ipp":
             return self._send_text(415, "IPP content-type is required.")
-        length = self._content_length(MAX_DOCUMENT_BYTES + 65536)
-        if length is None:
+        body = self._read_body(MAX_DOCUMENT_BYTES + 65536)
+        if body is None:
             return
-        body = self.rfile.read(length)
         try:
             request = ipp.parse_request(body)
         except (ValueError, UnicodeDecodeError, struct.error) as error:
             return self._send_text(400, f"IPP request tidak valid: {error}")
+        self.state.log(
+            f"IPP operation=0x{request.operation:04x} request={request.request_id} "
+            f"document-format={request.text('document-format', 'not-set')} "
+            f"document-bytes={len(request.document)}"
+        )
         try:
             response = self._dispatch_ipp(request)
         except (ValueError, RuntimeError) as error:
@@ -274,14 +334,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return self._validate_job(request)
         if request.operation == ipp.OP_PRINT_JOB:
             document_format = request.text("document-format", "application/octet-stream").lower()
-            if document_format != "application/pdf":
+            if not _is_pdf(request.document):
                 return ipp.error_response(
                     request,
                     ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED,
-                    "Format yang didukung saat ini adalah application/pdf."
+                    f"Dokumen {document_format} tidak didukung. Pilih PDF atau kirim PDF dari CetakKu Client."
                 )
-            if not request.document.startswith(b"%PDF-"):
-                return ipp.error_response(request, ipp.STATUS_BAD_REQUEST, "PDF tidak valid.")
             job_name = request.text("job-name", "Cetak dari Windows")
             job = self.state.enqueue(job_name, self.client_ip, request.document, "Windows IPP")
             response = ipp.IPPResponse(request)
@@ -292,6 +350,13 @@ class GatewayHandler(BaseHTTPRequestHandler):
             response.text("job-name", ipp.TAG_NAME, job.name)
             return response.finish()
         if request.operation == ipp.OP_CREATE_JOB:
+            document_format = request.text("document-format", "application/pdf").lower()
+            if document_format not in ("application/pdf", "application/octet-stream"):
+                return ipp.error_response(
+                    request,
+                    ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED,
+                    f"Format {document_format} tidak didukung; hanya PDF yang dapat dicetak."
+                )
             job_name = request.text("job-name", "Cetak dari Windows")
             job = self.state.create_ipp_job(job_name, self.client_ip)
             response = ipp.IPPResponse(request)
@@ -304,15 +369,23 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if request.operation == ipp.OP_SEND_DOCUMENT:
             job_id = request.integer("job-id")
             document_format = request.text("document-format", "application/octet-stream").lower()
-            if document_format != "application/pdf":
+            if not _is_pdf(request.document):
+                message = (
+                    f"Client mengirim {document_format}, bukan PDF. "
+                    "Driver cetak Windows harus mengirim application/pdf."
+                )
+                self.state.fail_ipp_document(job_id, self.client_ip, message)
                 return ipp.error_response(
                     request, ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED,
-                    "Format yang didukung saat ini adalah application/pdf."
+                    message
                 )
-            if not request.document.startswith(b"%PDF-"):
-                return ipp.error_response(request, ipp.STATUS_BAD_REQUEST, "PDF tidak valid.")
+            if not request.boolean("last-document", True):
+                message = "Pekerjaan IPP multi-dokumen belum didukung; kirim satu dokumen PDF per pekerjaan."
+                self.state.fail_ipp_document(job_id, self.client_ip, message)
+                return ipp.error_response(request, ipp.STATUS_BAD_REQUEST, message)
             job = self.state.submit_ipp_document(job_id, self.client_ip, request.document)
             if not job:
+                self.state.log(f"IPP Send-Document tidak menemukan job #{job_id} untuk {self.client_ip}.")
                 return ipp.error_response(request, ipp.STATUS_NOT_FOUND, "Pekerjaan tidak ditemukan.")
             response = ipp.IPPResponse(request)
             response.group(ipp.GROUP_JOB)
@@ -333,7 +406,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             job = self.state.print_queue.get_job(request.integer("job-id"))
             if not job:
                 return ipp.error_response(request, ipp.STATUS_NOT_FOUND, "Pekerjaan tidak ditemukan.")
-            return ipp.job_attributes(request, job.job_id, _ipp_state(job.status), job.name)
+            return ipp.job_attributes(request, job.job_id, _ipp_state(job.status), job.name, job.error)
         if request.operation == ipp.OP_CANCEL_JOB:
             if not self.state.cancel_job(request.integer("job-id")):
                 return ipp.error_response(request, ipp.STATUS_NOT_FOUND, "Pekerjaan tidak dapat dibatalkan.")
@@ -345,12 +418,16 @@ class GatewayHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _validate_job(request: ipp.IPPRequest) -> bytes:
         document_format = request.text("document-format", "application/octet-stream").lower()
-        if document_format != "application/pdf":
+        if document_format not in ("application/pdf", "application/octet-stream"):
             return ipp.error_response(
                 request, ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED,
-                "Format yang didukung saat ini adalah application/pdf."
+                f"Format {document_format} tidak didukung; kirim PDF."
             )
         return ipp.IPPResponse(request).finish()
+
+
+def _is_pdf(document: bytes) -> bool:
+    return document.startswith(b"%PDF-")
 
 
 def _ipp_state(status: str) -> int:

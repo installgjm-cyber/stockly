@@ -47,6 +47,12 @@ Saat aplikasi berjalan di system tray, klik kanan ikonnya untuk membuka aplikasi
 
 Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reservasi DHCP di router disarankan.
 
+## Jika status pekerjaan "Menunggu dokumen"
+
+1. Tutup CetakKu Server melalui menu ikon tray → **Keluar**, lalu jalankan versi Server terbaru. Pastikan server menggunakan port `8765`.
+2. Kirim ulang pekerjaan dan lihat kolom **Detail** di daftar pekerjaan server. Versi terbaru membaca body IPP `Content-Length` maupun `chunked`, menerima PDF yang ditandai `application/octet-stream`, dan menampilkan alasan jika client mengirim format selain PDF.
+3. Jika detail menyebut format seperti PWG Raster, XPS, atau PCL, driver IPP client mengirim format yang belum dapat dikonversi oleh CetakKu. Untuk sementara, ekspor dokumen sebagai PDF lalu kirim dari **CetakKu Client**. Hindari mengulang job yang sama karena setiap percobaan masuk sebagai pekerjaan baru.
+
 ## Dukungan dan batasan versi awal
 
 - Server dan client: Windows 10/11, pada jaringan lokal privat. Pemasangan otomatis printer IPP tersedia pada versi Windows yang menyediakan parameter `Add-Printer -IppURL`; pada Windows 10, pemasangan URL lewat UI harus dikonfirmasi di perangkat target.

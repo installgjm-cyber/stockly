@@ -1,5 +1,6 @@
 import http.client
 import json
+import socket
 import struct
 import threading
 import unittest
@@ -108,6 +109,76 @@ class GatewayTests(unittest.TestCase):
                 payload = json.loads(response.read().decode("utf-8"))
                 self.assertEqual(response.status, 400)
                 self.assertIn("PDF", payload["error"])
+            finally:
+                connection.close()
+                server.shutdown()
+                server.server_close()
+                state.print_queue._queue.put(None)
+
+    def test_create_job_then_chunked_send_document_finishes_pdf_job(self):
+        state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
+        with patch("cetakku.printing.print_pdf") as print_pdf:
+            server = GatewayHTTPServer(("127.0.0.1", 0), state)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                create_request = ipp_request(
+                    ipp.OP_CREATE_JOB,
+                    20,
+                    [
+                        (ipp.TAG_CHARSET, "attributes-charset", b"utf-8"),
+                        (ipp.TAG_LANGUAGE, "attributes-natural-language", b"en"),
+                        (ipp.TAG_NAME, "job-name", b"Windows document"),
+                    ],
+                )
+                connection.request(
+                    "POST", "/ipp/print", body=create_request,
+                    headers={"Content-Type": "application/ipp"},
+                )
+                response = connection.getresponse()
+                create_response = ipp.parse_request(response.read())
+                self.assertEqual(create_response.operation, ipp.STATUS_OK)
+                job_id = create_response.integer("job-id")
+                self.assertEqual(state.print_queue.get_job(job_id).status, "Menunggu dokumen")
+
+                send_request = ipp_request(
+                    ipp.OP_SEND_DOCUMENT,
+                    21,
+                    [
+                        (ipp.TAG_CHARSET, "attributes-charset", b"utf-8"),
+                        (ipp.TAG_LANGUAGE, "attributes-natural-language", b"en"),
+                        (ipp.TAG_INTEGER, "job-id", struct.pack(">i", job_id)),
+                        (ipp.TAG_MIME, "document-format", b"application/octet-stream"),
+                        (ipp.TAG_BOOLEAN, "last-document", b"\x01"),
+                    ],
+                    PDF,
+                )
+                sock = socket.create_connection(("127.0.0.1", server.server_port), timeout=5)
+                try:
+                    sock.sendall(
+                        b"POST /ipp/print HTTP/1.1\r\n"
+                        b"Host: 127.0.0.1\r\n"
+                        b"Content-Type: application/ipp\r\n"
+                        b"Transfer-Encoding: chunked\r\n"
+                        b"Connection: close\r\n\r\n"
+                    )
+                    for offset in range(0, len(send_request), 11):
+                        chunk = send_request[offset:offset + 11]
+                        sock.sendall(f"{len(chunk):X}\r\n".encode("ascii") + chunk + b"\r\n")
+                    sock.sendall(b"0\r\n\r\n")
+                    chunked_response = http.client.HTTPResponse(sock)
+                    chunked_response.begin()
+                    response_body = chunked_response.read()
+                    self.assertEqual(chunked_response.status, 200)
+                finally:
+                    sock.close()
+
+                send_response = ipp.parse_request(response_body)
+                self.assertEqual(send_response.operation, ipp.STATUS_OK)
+                state.print_queue._queue.join()
+                print_pdf.assert_called_once()
+                self.assertEqual(state.print_queue.get_job(job_id).status, "Selesai")
             finally:
                 connection.close()
                 server.shutdown()

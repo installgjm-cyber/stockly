@@ -145,10 +145,11 @@ class HostApp:
         jobs_card = ttk.Frame(outer, style="Card.TFrame", padding=14)
         jobs_card.pack(fill="both", expand=True)
         ttk.Label(jobs_card, text="Status pekerjaan", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 8))
-        columns = ("id", "name", "client", "status")
+        columns = ("id", "name", "client", "status", "details")
         self.jobs_view = ttk.Treeview(jobs_card, columns=columns, show="headings", height=10)
         for column, heading, width in (
-            ("id", "ID", 60), ("name", "Dokumen", 320), ("client", "Client", 150), ("status", "Status", 110)
+            ("id", "ID", 60), ("name", "Dokumen", 260), ("client", "Client", 130),
+            ("status", "Status", 115), ("details", "Detail", 170)
         ):
             self.jobs_view.heading(column, text=heading)
             self.jobs_view.column(column, width=width, anchor="w")
@@ -291,7 +292,13 @@ class HostApp:
             for job in self.gateway.get_jobs():
                 self.jobs_view.insert(
                     "", "end",
-                    values=(job["id"], job["name"], job["client"], job["status"]),
+                    values=(
+                        job["id"],
+                        job["name"],
+                        job["client"],
+                        job["status"],
+                        job["error"] or ("PDF belum diterima dari client" if job["status"] == "Menunggu dokumen" else ""),
+                    ),
                 )
             while True:
                 try:

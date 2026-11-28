@@ -60,6 +60,12 @@ class IPPRequest:
             return default
         return struct.unpack(">i", values[-1])[0]
 
+    def boolean(self, name: str, default: bool = False) -> bool:
+        values = self.values(name)
+        if not values or len(values[-1]) != 1:
+            return default
+        return values[-1] != b"\x00"
+
 
 def parse_request(body: bytes) -> IPPRequest:
     if len(body) < 9:
@@ -183,13 +189,15 @@ def printer_attributes(
     return response.finish()
 
 
-def job_attributes(request: IPPRequest, job_id: int, status: int, name: str) -> bytes:
+def job_attributes(request: IPPRequest, job_id: int, status: int, name: str, message: str = "") -> bytes:
     response = IPPResponse(request)
     response.group(GROUP_JOB)
     response.integer("job-id", job_id)
     response.text("job-name", TAG_NAME, name)
     response.integer("job-state", status, TAG_ENUM)
     response.attribute("job-state-reasons", TAG_KEYWORD, b"none")
+    if message:
+        response.text("job-state-message", TAG_TEXT, message)
     response.integer("job-k-octets", 0)
     return response.finish()
 
