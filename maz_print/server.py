@@ -137,7 +137,7 @@ class GatewayHTTPServer(ThreadingHTTPServer):
 class GatewayHandler(BaseHTTPRequestHandler):
     server: GatewayHTTPServer
     protocol_version = "HTTP/1.1"
-    server_version = "CetakKu/0.1"
+    server_version = "Maz-Print/0.1"
     sys_version = ""
 
     @property
@@ -239,7 +239,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/health":
-            return self._send_json(200, {"ok": True, "service": "CetakKu"})
+            return self._send_json(200, {"ok": True, "service": "Maz-Print"})
         if self.path == "/api/status":
             if not self.state.is_paired(self.client_ip):
                 return self._send_json(403, {"error": "Perangkat belum dipasangkan."})
@@ -294,7 +294,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if not document.startswith(b"%PDF-"):
             return self._send_json(400, {"error": "File yang dikirim bukan PDF yang valid."})
         try:
-            job = self.state.enqueue(name, self.client_ip, document, "Aplikasi CetakKu")
+            job = self.state.enqueue(name, self.client_ip, document, "Aplikasi Maz-Print")
         except (ValueError, RuntimeError) as error:
             return self._send_json(400, {"error": str(error)})
         self._send_json(202, {"job_id": job.job_id, "status": job.status})
@@ -338,7 +338,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 return ipp.error_response(
                     request,
                     ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED,
-                    f"Dokumen {document_format} tidak didukung. Pilih PDF atau kirim PDF dari CetakKu Client."
+                    f"Dokumen {document_format} tidak didukung. Pilih PDF atau kirim PDF dari Maz-Print Client."
                 )
             job_name = request.text("job-name", "Cetak dari Windows")
             job = self.state.enqueue(job_name, self.client_ip, request.document, "Windows IPP")
@@ -463,7 +463,7 @@ def local_ipv4_addresses() -> list[str]:
 
 def serve(state: GatewayState, port: int, stop_event: threading.Event) -> GatewayHTTPServer:
     server = GatewayHTTPServer(("0.0.0.0", port), state)
-    thread = threading.Thread(target=server.serve_forever, name="CetakKuGateway", daemon=True)
+    thread = threading.Thread(target=server.serve_forever, name="Maz-PrintGateway", daemon=True)
     thread.start()
     stop_event.wait()
     server.shutdown()

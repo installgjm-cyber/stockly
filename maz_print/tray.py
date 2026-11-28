@@ -24,11 +24,11 @@ def create_tray(
     start: Callable[[], None] | None = None,
     stop: Callable[[], None] | None = None,
 ) -> pystray.Icon:
-    menu_items = [pystray.MenuItem("Buka CetakKu", lambda _icon, _item: show(), default=True)]
+    menu_items = [pystray.MenuItem("Buka Maz-Print", lambda _icon, _item: show(), default=True)]
     if start:
         menu_items.append(pystray.MenuItem("Jalankan server", lambda _icon, _item: start()))
     if stop:
         menu_items.append(pystray.MenuItem("Hentikan server", lambda _icon, _item: stop()))
     menu_items.append(pystray.Menu.SEPARATOR)
     menu_items.append(pystray.MenuItem("Keluar", lambda _icon, _item: quit_app()))
-    return pystray.Icon("CetakKu", _icon_image(), title, pystray.Menu(*menu_items))
+    return pystray.Icon("Maz-Print", _icon_image(), title, pystray.Menu(*menu_items))

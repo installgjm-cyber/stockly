@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from cetakku import ipp
+from maz_print import ipp
 
 
 def build_request(operation, request_id, attributes, document=b""):

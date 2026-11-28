@@ -1,24 +1,24 @@
 $ErrorActionPreference = "Stop"
 
 if (-not $IsWindows -and $env:OS -ne "Windows_NT") {
-    throw "Executable CetakKu hanya dapat dibangun di Windows."
+    throw "Executable Maz-Print hanya dapat dibangun di Windows."
 }
 
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name CetakKu-Server `
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name Maz-Print-Server `
     --collect-all pymupdf --collect-all pystray --collect-all PIL `
     --hidden-import win32timezone --hidden-import win32print server_main.py
 if ($LASTEXITCODE -ne 0) {
-    throw "Build CetakKu-Server gagal."
+    throw "Build Maz-Print-Server gagal."
 }
 
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name CetakKu-Client `
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name Maz-Print-Client `
     --collect-all pystray --collect-all PIL client_main.py
 if ($LASTEXITCODE -ne 0) {
-    throw "Build CetakKu-Client gagal."
+    throw "Build Maz-Print-Client gagal."
 }
 
 New-Item -ItemType Directory -Force -Path ".\downloads" | Out-Null
-Copy-Item ".\dist\CetakKu-Server.exe" ".\downloads\CetakKu-Server.exe" -Force
-Copy-Item ".\dist\CetakKu-Client.exe" ".\downloads\CetakKu-Client.exe" -Force
+Copy-Item ".\dist\Maz-Print-Server.exe" ".\downloads\Maz-Print-Server.exe" -Force
+Copy-Item ".\dist\Maz-Print-Client.exe" ".\downloads\Maz-Print-Client.exe" -Force
 
-Write-Output "Executable tersedia di dist\CetakKu-Server.exe dan dist\CetakKu-Client.exe"
+Write-Output "Executable tersedia di dist\Maz-Print-Server.exe dan dist\Maz-Print-Client.exe"

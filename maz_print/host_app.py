@@ -12,25 +12,35 @@ from tkinter import messagebox, ttk
 from .printing import installed_printers
 from .server import GatewayHTTPServer, GatewayState, local_ipv4_addresses
 from .protocol import PORT
-from .startup import disable_autostart, enable_autostart, is_autostart_enabled
+from .startup import (
+    disable_autostart,
+    enable_autostart,
+    is_autostart_enabled,
+    migrate_legacy_autostart,
+)
 from .tray import create_tray
 
-APP_TITLE = "CetakKu Server"
-APP_ID = "CetakKuServer"
-EXECUTABLE_NAME = "CetakKu-Server.exe"
-CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "CetakKu"
+APP_TITLE = "Maz-Print Server"
+APP_ID = "MazPrintServer"
+LEGACY_APP_ID = "CetakKuServer"
+EXECUTABLE_NAME = "Maz-Print-Server.exe"
+CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Maz-Print"
 CONFIG_FILE = CONFIG_DIR / "host.json"
+LEGACY_CONFIG_FILE = Path(os.environ.get("APPDATA", Path.home())) / "CetakKu" / "host.json"
 
 
 def load_config() -> dict:
-    if not CONFIG_FILE.exists():
+    config_file = CONFIG_FILE if CONFIG_FILE.exists() else LEGACY_CONFIG_FILE
+    if not config_file.exists():
         return {}
     try:
-        value = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        value = json.loads(config_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"Konfigurasi server tidak dapat dibaca: {error}") from error
     if not isinstance(value, dict):
         raise RuntimeError("Format konfigurasi server tidak valid.")
+    if config_file == LEGACY_CONFIG_FILE:
+        save_config(value)
     return value
 
 
@@ -63,7 +73,10 @@ class HostApp:
             self.pairing_code = f"{secrets.randbelow(100_000_000):08d}"
         clients = self.config.get("paired_clients", {})
         self.paired_clients = clients if isinstance(clients, dict) else {}
-        self.autostart_var = tk.BooleanVar(value=is_autostart_enabled(APP_ID))
+        self.legacy_autostart_enabled = is_autostart_enabled(LEGACY_APP_ID)
+        self.autostart_var = tk.BooleanVar(
+            value=is_autostart_enabled(APP_ID) or self.legacy_autostart_enabled
+        )
         self.status_var = tk.StringVar(value="Server belum dijalankan")
         self.network_var = tk.StringVar(value=self._address_text())
         self.code_var = tk.StringVar(value=self.pairing_code)
@@ -78,6 +91,8 @@ class HostApp:
         self.tray_icon.run_detached()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.after(500, self._refresh_ui)
+        if self.legacy_autostart_enabled:
+            self.root.after(200, self.migrate_legacy_startup)
         if self.background:
             self.root.after(700, self.start_in_background)
 
@@ -98,7 +113,7 @@ class HostApp:
         outer.pack(fill="both", expand=True)
         header = ttk.Frame(outer)
         header.pack(fill="x", pady=(0, 15))
-        ttk.Label(header, text="CetakKu Server", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(header, text="Maz-Print Server", style="Title.TLabel").pack(anchor="w")
         ttk.Label(
             header,
             text="Hubungkan printer USB Epson L3210 dan terima pekerjaan dari laptop client.",
@@ -170,14 +185,28 @@ class HostApp:
         try:
             if self.autostart_var.get():
                 enable_autostart(APP_ID, EXECUTABLE_NAME, "--background")
+                disable_autostart(LEGACY_APP_ID)
                 self.status_var.set("Mulai otomatis aktif · berjalan di system tray")
             else:
                 disable_autostart(APP_ID)
+                disable_autostart(LEGACY_APP_ID)
                 self.status_var.set("Mulai otomatis dinonaktifkan")
         except (OSError, RuntimeError) as error:
             self.autostart_var.set(not self.autostart_var.get())
-            messagebox.showerror("CetakKu Server", str(error))
+            messagebox.showerror("Maz-Print Server", str(error))
             return
+
+    def migrate_legacy_startup(self) -> None:
+        try:
+            migrate_legacy_autostart(
+                LEGACY_APP_ID, APP_ID, EXECUTABLE_NAME, "--background"
+            )
+        except (OSError, RuntimeError) as error:
+            messagebox.showerror("Maz-Print Server", f"Mulai otomatis versi lama belum dapat diperbarui:\n{error}")
+            return
+        self.legacy_autostart_enabled = False
+        self.autostart_var.set(True)
+        self.status_var.set("Nama aplikasi lama diperbarui · mulai otomatis aktif")
 
     def start_in_background(self) -> None:
         self.root.withdraw()
@@ -193,7 +222,7 @@ class HostApp:
         try:
             self.printers = installed_printers()
         except Exception as error:
-            messagebox.showerror("CetakKu Server", f"Gagal membaca antrean printer Windows:\n{error}")
+            messagebox.showerror("Maz-Print Server", f"Gagal membaca antrean printer Windows:\n{error}")
             return
         self.printer_combo.configure(values=self.printers)
         if self.printer_var.get() not in self.printers:
@@ -310,7 +339,7 @@ class HostApp:
 
     def close(self) -> None:
         self.root.withdraw()
-        self.status_var.set("CetakKu Server berjalan di system tray")
+        self.status_var.set("Maz-Print Server berjalan di system tray")
 
     def show_window(self) -> None:
         self.root.deiconify()
@@ -329,12 +358,12 @@ def main() -> None:
     args = parser.parse_args()
     if args.self_test:
         if os.name != "nt":
-            raise SystemExit("CetakKu Server hanya mendukung Windows.")
+            raise SystemExit("Maz-Print Server hanya mendukung Windows.")
         installed_printers()
         local_ipv4_addresses()
         return
     if os.name != "nt":
-        raise SystemExit("CetakKu Server hanya mendukung Windows.")
+        raise SystemExit("Maz-Print Server hanya mendukung Windows.")
     root = tk.Tk()
     try:
         HostApp(root, background=args.background)

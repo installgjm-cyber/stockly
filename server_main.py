@@ -1,4 +1,4 @@
-from cetakku.host_app import main
+from maz_print.host_app import main
 
 
 if __name__ == "__main__":

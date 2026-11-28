@@ -12,26 +12,44 @@ import urllib.request
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from .protocol import GatewayError, HostAddress, PRINTER_QUEUE_NAME, pair_with_host, parse_host, submit_pdf
-from .startup import disable_autostart, enable_autostart, is_autostart_enabled
+from .protocol import (
+    GatewayError,
+    HostAddress,
+    LEGACY_PRINTER_QUEUE_NAME,
+    PRINTER_QUEUE_NAME,
+    pair_with_host,
+    parse_host,
+    submit_pdf,
+)
+from .startup import (
+    disable_autostart,
+    enable_autostart,
+    is_autostart_enabled,
+    migrate_legacy_autostart,
+)
 from .tray import create_tray
 
-APP_TITLE = "CetakKu Client"
-APP_ID = "CetakKuClient"
-EXECUTABLE_NAME = "CetakKu-Client.exe"
-CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "CetakKu"
+APP_TITLE = "Maz-Print Client"
+APP_ID = "MazPrintClient"
+LEGACY_APP_ID = "CetakKuClient"
+EXECUTABLE_NAME = "Maz-Print-Client.exe"
+CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Maz-Print"
 CONFIG_FILE = CONFIG_DIR / "client.json"
+LEGACY_CONFIG_FILE = Path(os.environ.get("APPDATA", Path.home())) / "CetakKu" / "client.json"
 
 
 def load_config() -> dict:
-    if not CONFIG_FILE.exists():
+    config_file = CONFIG_FILE if CONFIG_FILE.exists() else LEGACY_CONFIG_FILE
+    if not config_file.exists():
         return {}
     try:
-        value = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        value = json.loads(config_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"Konfigurasi client tidak dapat dibaca: {error}") from error
     if not isinstance(value, dict):
         raise RuntimeError("Format konfigurasi client tidak valid.")
+    if config_file == LEGACY_CONFIG_FILE:
+        save_config(value)
     return value
 
 
@@ -57,8 +75,9 @@ def install_ipp_printer(address: HostAddress) -> tuple[bool, str]:
     if os.name != "nt":
         return False, "Pemasangan printer jaringan hanya didukung pada Windows."
     if not is_admin():
-        return False, "Jalankan CetakKu Client dengan klik kanan → Run as administrator untuk memasang printer."
+        return False, "Jalankan Maz-Print Client dengan klik kanan → Run as administrator untuk memasang printer."
     name = powershell_quote(PRINTER_QUEUE_NAME)
+    legacy_name = powershell_quote(LEGACY_PRINTER_QUEUE_NAME)
     url = powershell_quote(address.ipp_url)
     script = (
         "$ErrorActionPreference='Stop'; "
@@ -66,8 +85,12 @@ def install_ipp_printer(address: HostAddress) -> tuple[bool, str]:
         "if (-not $cmd -or -not $cmd.Parameters.ContainsKey('IppURL')) { "
         "Write-Output 'IPPURL_UNAVAILABLE'; exit 0 }; "
         f"$existing=Get-Printer -Name {name} -ErrorAction SilentlyContinue; "
-        "if ($existing) { Write-Output 'PRINTER_EXISTS'; exit 0 }; "
+        "if (-not $existing) { "
         f"Add-Printer -Name {name} -IppURL {url}; "
+        "}; "
+        f"$legacy=Get-Printer -Name {legacy_name} -ErrorAction SilentlyContinue; "
+        "if ($legacy) { Remove-Printer -Name $legacy.Name }; "
+        "if ($existing) { Write-Output 'PRINTER_EXISTS'; exit 0 }; "
         "Write-Output 'PRINTER_ADDED'"
     )
     result = subprocess.run(
@@ -83,26 +106,29 @@ def install_ipp_printer(address: HostAddress) -> tuple[bool, str]:
         return False, details or f"PowerShell gagal (kode {result.returncode})."
     if "IPPURL_UNAVAILABLE" in result.stdout:
         return False, (
-            "Windows ini tidak menyediakan pemasangan IPP otomatis. CetakKu Client membuka "
+            "Windows ini tidak menyediakan pemasangan IPP otomatis. Maz-Print Client membuka "
             "pengaturan printer agar Anda dapat mencoba menambah printer melalui URL IPP.\n\n"
             f"URL: {address.ipp_url}\n\n"
             "Pada dialog Add Printer, gunakan opsi printer melalui URL/Internet, bukan alamat "
             "printer bersama SMB. Jika Windows tidak menerima URL ini, gunakan Kirim PDF dari "
-            "aplikasi CetakKu pada perangkat ini."
+            "aplikasi Maz-Print pada perangkat ini."
         )
     if "PRINTER_EXISTS" in result.stdout:
-        return True, "Printer CetakKu sudah terpasang di Windows."
-    return True, "Printer CetakKu berhasil dipasang. Pilih printer ini dari dialog Print aplikasi Windows."
+        return True, "Printer Maz-Print sudah terpasang di Windows."
+    return True, "Printer Maz-Print berhasil dipasang. Pilih printer ini dari dialog Print aplikasi Windows."
 
 
 def remove_ipp_printer() -> tuple[bool, str]:
     if not is_admin():
-        return False, "Jalankan CetakKu Client sebagai administrator untuk menghapus printer."
+        return False, "Jalankan Maz-Print Client sebagai administrator untuk menghapus printer."
     name = powershell_quote(PRINTER_QUEUE_NAME)
+    legacy_name = powershell_quote(LEGACY_PRINTER_QUEUE_NAME)
     script = (
         "$ErrorActionPreference='Stop'; "
         f"$existing=Get-Printer -Name {name} -ErrorAction SilentlyContinue; "
         "if ($existing) { Remove-Printer -Name $existing.Name }; "
+        f"$legacy=Get-Printer -Name {legacy_name} -ErrorAction SilentlyContinue; "
+        "if ($legacy) { Remove-Printer -Name $legacy.Name }; "
         "Write-Output 'PRINTER_REMOVED'"
     )
     result = subprocess.run(
@@ -116,7 +142,7 @@ def remove_ipp_printer() -> tuple[bool, str]:
     if result.returncode:
         details = (result.stderr or result.stdout).strip()
         return False, details or f"PowerShell gagal (kode {result.returncode})."
-    return True, "Printer CetakKu dihapus dari Windows."
+    return True, "Printer Maz-Print dihapus dari Windows."
 
 
 def fetch_status(address: HostAddress) -> dict:
@@ -145,7 +171,10 @@ class ClientApp:
         self.status_var = tk.StringVar(value="Belum terhubung")
         self.selected_pdf = tk.StringVar(value="Belum ada PDF dipilih")
         self.printer_status = tk.StringVar(value="Printer Windows belum diperiksa")
-        self.autostart_var = tk.BooleanVar(value=is_autostart_enabled(APP_ID))
+        self.legacy_autostart_enabled = is_autostart_enabled(LEGACY_APP_ID)
+        self.autostart_var = tk.BooleanVar(
+            value=is_autostart_enabled(APP_ID) or self.legacy_autostart_enabled
+        )
         self._build_ui()
         self.tray_icon = create_tray(
             APP_TITLE,
@@ -154,6 +183,8 @@ class ClientApp:
         )
         self.tray_icon.run_detached()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        if self.legacy_autostart_enabled:
+            self.root.after(200, self.migrate_legacy_startup)
         if self.background:
             self.root.withdraw()
         self.root.after(5000, self._refresh_status)
@@ -173,7 +204,7 @@ class ClientApp:
 
         outer = ttk.Frame(self.root, padding=22)
         outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="CetakKu Client", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(outer, text="Maz-Print Client", style="Title.TLabel").pack(anchor="w")
         ttk.Label(
             outer,
             text="Hubungkan laptop ini ke printer USB yang dibagikan oleh laptop server.",
@@ -201,7 +232,7 @@ class ClientApp:
         ).pack(anchor="w")
         ttk.Label(
             startup,
-            text="Tutup jendela untuk menyembunyikan aplikasi. Klik ikon CetakKu di system tray untuk membukanya kembali.",
+            text="Tutup jendela untuk menyembunyikan aplikasi. Klik ikon Maz-Print di system tray untuk membukanya kembali.",
             style="Muted.TLabel",
             wraplength=560,
         ).pack(anchor="w", pady=(5, 0))
@@ -211,7 +242,7 @@ class ClientApp:
         ttk.Label(printer, text="Cetak dari aplikasi Windows", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(
             printer,
-            text="Pasang antrean IPP CetakKu agar printer muncul pada dialog Print. Instalasi memerlukan administrator.",
+            text="Pasang antrean IPP Maz-Print agar printer muncul pada dialog Print. Instalasi memerlukan administrator.",
             style="Muted.TLabel",
             wraplength=560,
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 10))
@@ -221,7 +252,7 @@ class ClientApp:
 
         upload = ttk.Frame(outer, style="Card.TFrame", padding=16)
         upload.pack(fill="both", expand=True)
-        ttk.Label(upload, text="Kirim PDF dari aplikasi CetakKu", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(upload, text="Kirim PDF dari aplikasi Maz-Print", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(upload, text="Pilih dokumen PDF maksimal 50 MB. Pekerjaan akan masuk ke antrean laptop server.", style="Muted.TLabel").grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 11))
         ttk.Button(upload, text="Pilih PDF…", command=self.choose_pdf).grid(row=2, column=0, sticky="w")
         ttk.Button(upload, text="Kirim untuk dicetak", style="Primary.TButton", command=self.send_pdf).grid(row=2, column=1, sticky="e")
@@ -236,15 +267,31 @@ class ClientApp:
         try:
             if self.autostart_var.get():
                 enable_autostart(APP_ID, EXECUTABLE_NAME, "--background")
+                disable_autostart(LEGACY_APP_ID)
                 self.status_var.set("Mulai otomatis aktif · berjalan di system tray")
             else:
                 disable_autostart(APP_ID)
+                disable_autostart(LEGACY_APP_ID)
                 self.status_var.set("Mulai otomatis dinonaktifkan")
             self.config["autostart"] = self.autostart_var.get()
             save_config(self.config)
         except (OSError, RuntimeError) as error:
             self.autostart_var.set(not self.autostart_var.get())
-            messagebox.showerror("CetakKu Client", str(error))
+            messagebox.showerror("Maz-Print Client", str(error))
+
+    def migrate_legacy_startup(self) -> None:
+        try:
+            migrate_legacy_autostart(
+                LEGACY_APP_ID, APP_ID, EXECUTABLE_NAME, "--background"
+            )
+        except (OSError, RuntimeError) as error:
+            messagebox.showerror("Maz-Print Client", f"Mulai otomatis versi lama belum dapat diperbarui:\n{error}")
+            return
+        self.legacy_autostart_enabled = False
+        self.autostart_var.set(True)
+        self.config["autostart"] = True
+        save_config(self.config)
+        self.status_var.set("Nama aplikasi lama diperbarui · mulai otomatis aktif")
 
     def pair(self) -> None:
         try:
@@ -255,7 +302,7 @@ class ClientApp:
             save_config(self.config)
         except (ValueError, GatewayError, OSError) as error:
             self.status_var.set("Gagal terhubung.")
-            messagebox.showerror("CetakKu Client", str(error))
+            messagebox.showerror("Maz-Print Client", str(error))
             return
         self.status_var.set(f"Terhubung ke {address.host}. Server menyimpan IP client ini untuk akses cetak.")
         self.code_var.set("")
@@ -276,7 +323,7 @@ class ClientApp:
         success, message = install_ipp_printer(address)
         self.printer_status.set(message)
         if success:
-            messagebox.showinfo("CetakKu Client", message)
+            messagebox.showinfo("Maz-Print Client", message)
         else:
             if "tidak menyediakan pemasangan IPP otomatis" in message:
                 try:
@@ -285,15 +332,15 @@ class ClientApp:
                     message = f"{message}\n\nPengaturan printer gagal dibuka otomatis: {error}"
                 messagebox.showwarning("Pemasangan IPP manual", message)
             else:
-                messagebox.showerror("CetakKu Client", message)
+                messagebox.showerror("Maz-Print Client", message)
 
     def remove_printer(self) -> None:
         success, message = remove_ipp_printer()
         self.printer_status.set(message)
         if success:
-            messagebox.showinfo("CetakKu Client", message)
+            messagebox.showinfo("Maz-Print Client", message)
         else:
-            messagebox.showerror("CetakKu Client", message)
+            messagebox.showerror("Maz-Print Client", message)
 
     def choose_pdf(self) -> None:
         path = filedialog.askopenfilename(
@@ -338,7 +385,7 @@ class ClientApp:
 
     def close(self) -> None:
         self.root.withdraw()
-        self.status_var.set("CetakKu Client berjalan di system tray")
+        self.status_var.set("Maz-Print Client berjalan di system tray")
 
     def show_window(self) -> None:
         self.root.deiconify()
@@ -351,7 +398,7 @@ class ClientApp:
 
 def main() -> None:
     if os.name != "nt":
-        raise SystemExit("CetakKu Client hanya mendukung Windows.")
+        raise SystemExit("Maz-Print Client hanya mendukung Windows.")
     parser = argparse.ArgumentParser(description=APP_TITLE)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--background", action="store_true")

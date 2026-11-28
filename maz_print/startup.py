@@ -8,7 +8,7 @@ from pathlib import Path
 import winreg
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Programs" / "CetakKu"
+APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Programs" / "Maz-Print"
 
 
 def is_autostart_enabled(app_id: str) -> bool:
@@ -53,3 +53,16 @@ def disable_autostart(app_id: str) -> None:
                 pass
     except OSError as error:
         raise RuntimeError(f"Tidak dapat menonaktifkan mulai otomatis: {error}") from error
+
+
+def migrate_legacy_autostart(
+    legacy_app_id: str,
+    app_id: str,
+    executable_name: str,
+    arguments: str,
+) -> bool:
+    if not is_autostart_enabled(legacy_app_id):
+        return False
+    enable_autostart(app_id, executable_name, arguments)
+    disable_autostart(legacy_app_id)
+    return True

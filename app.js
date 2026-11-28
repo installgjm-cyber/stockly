@@ -120,7 +120,7 @@ function render() {
     settings: renderSettings,
     help: renderHelp
   };
-  document.getElementById("footer-year").textContent = `© ${new Date().getFullYear()} CetakKu`;
+  document.getElementById("footer-year").textContent = `© ${new Date().getFullYear()} Maz-Print`;
   pageContainer.innerHTML = views[state.page]();
   document.getElementById("printer-nav-count").textContent = state.printers.length;
   document.getElementById("jobs-nav-count").textContent = state.jobs.filter((job) => job.status === "queued" || job.status === "processing").length;
@@ -230,9 +230,9 @@ function renderSettings() {
 }
 
 function renderHelp() {
-  return `${heading("Pusat bantuan", "Panduan singkat untuk memulai dengan CetakKu.")}
+  return `${heading("Pusat bantuan", "Panduan singkat untuk memulai dengan Maz-Print.")}
     <div class="help-page-grid"><article class="help-tile"><span class="stat-icon icon-purple">${icons.printer}</span><strong>Menambahkan printer</strong><p>Daftarkan printer berdasarkan nama, lokasi, dan alamat jaringan untuk menampilkannya di workspace.</p></article><article class="help-tile"><span class="stat-icon icon-blue">${icons.users}</span><strong>Mengelola pengguna</strong><p>Tinjau daftar anggota yang memiliki akses ke workspace dan peran mereka.</p></article><article class="help-tile"><span class="stat-icon icon-orange">${icons.document}</span><strong>Mengatur antrean</strong><p>Lihat status pekerjaan, lepaskan pekerjaan menunggu, atau batalkan pekerjaan dari antrean demo.</p></article></div>
-    <article class="panel settings-card" style="margin-top:16px"><h2>Tentang versi demo ini</h2><p class="settings-description">CetakKu adalah prototipe dashboard manajemen cetak. Data disimpan lokal di browser ini. Penemuan printer jaringan, autentikasi pengguna, pengiriman dokumen, dan pencetakan fisik belum tersedia.</p><div class="info-banner">${icons.document}<span>Jangan masukkan dokumen rahasia atau data pribadi ke dalam demo ini. Gunakan hanya data contoh hingga layanan backend dan kontrol keamanan diimplementasikan.</span></div></article>`;
+    <article class="panel settings-card" style="margin-top:16px"><h2>Tentang versi demo ini</h2><p class="settings-description">Maz-Print adalah prototipe dashboard manajemen cetak. Data disimpan lokal di browser ini. Penemuan printer jaringan, autentikasi pengguna, pengiriman dokumen, dan pencetakan fisik belum tersedia.</p><div class="info-banner">${icons.document}<span>Jangan masukkan dokumen rahasia atau data pribadi ke dalam demo ini. Gunakan hanya data contoh hingga layanan backend dan kontrol keamanan diimplementasikan.</span></div></article>`;
 }
 
 function bindPageEvents() {
@@ -370,7 +370,7 @@ function handleAction(button) {
     if (!job) return;
     return confirmAction("Batalkan pekerjaan?", `${job.document} akan dihapus dari antrean aktif.`, "Batalkan pekerjaan", () => {
       state.jobs = state.jobs.filter((item) => item.id !== id);
-      saveList("cetakku-jobs", state.jobs);
+      saveList("maz_print-jobs", state.jobs);
       showToast("Pekerjaan dibatalkan.");
       render();
     });

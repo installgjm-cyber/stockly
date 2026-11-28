@@ -9,7 +9,8 @@ from dataclasses import dataclass
 
 PORT = 8765
 MAX_DOCUMENT_BYTES = 50 * 1024 * 1024
-PRINTER_QUEUE_NAME = "CetakKu - Epson L3210"
+PRINTER_QUEUE_NAME = "Maz-Print - Epson L3210"
+LEGACY_PRINTER_QUEUE_NAME = "CetakKu - Epson L3210"
 
 
 class GatewayError(Exception):

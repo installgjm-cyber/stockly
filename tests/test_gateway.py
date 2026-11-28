@@ -6,8 +6,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from cetakku import ipp
-from cetakku.server import GatewayHTTPServer, GatewayState
+from maz_print import ipp
+from maz_print.server import GatewayHTTPServer, GatewayState
 
 
 PDF = b"%PDF-1.7\nsample document\n%%EOF"
@@ -45,7 +45,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_ipp_attributes_and_pdf_job_are_served_to_paired_client(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
-        with patch("cetakku.printing.print_pdf") as print_pdf:
+        with patch("maz_print.printing.print_pdf") as print_pdf:
             server = GatewayHTTPServer(("127.0.0.1", 0), state)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -95,7 +95,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_pdf_upload_rejects_non_pdf(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
-        with patch("cetakku.printing.print_pdf"):
+        with patch("maz_print.printing.print_pdf"):
             server = GatewayHTTPServer(("127.0.0.1", 0), state)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -117,7 +117,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_create_job_then_chunked_send_document_finishes_pdf_job(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
-        with patch("cetakku.printing.print_pdf") as print_pdf:
+        with patch("maz_print.printing.print_pdf") as print_pdf:
             server = GatewayHTTPServer(("127.0.0.1", 0), state)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
