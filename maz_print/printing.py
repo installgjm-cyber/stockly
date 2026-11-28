@@ -76,7 +76,7 @@ def describe_document_payload(document: bytes) -> str:
         return "dokumen yang dapat dibaca MuPDF"
     if document.startswith(b"PK"):
         return "paket ZIP non-XPS"
-    return "format tidak dikenal"
+    return f"format tidak dikenal (header16={document[:16].hex()})"
 
 
 @dataclass

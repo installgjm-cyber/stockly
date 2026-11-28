@@ -156,9 +156,10 @@ class PrintingFormatTests(unittest.TestCase):
             describe_document_payload(b"UNIRAST\x00" + b"\x00" * 24),
             "URF raster",
         )
-        self.assertEqual(
-            describe_document_payload(b"private printable text"),
-            "format tidak dikenal",
+        unknown = b"private printable text"
+        self.assertIn(
+            f"format tidak dikenal (header16={unknown[:16].hex()})",
+            describe_document_payload(unknown),
         )
         self.assertEqual(
             describe_document_payload(b"PK\x03\x04invalid archive"),
