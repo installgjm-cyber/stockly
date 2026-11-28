@@ -228,8 +228,26 @@ class ClientApp:
         ttk.Label(pairing, textvariable=self.status_var, style="Muted.TLabel").grid(row=3, column=0, columnspan=3, sticky="w", pady=(10, 0))
         pairing.columnconfigure(0, weight=1)
 
-        startup = ttk.Frame(outer, style="Card.TFrame", padding=(16, 11))
-        startup.pack(fill="x", pady=(0, 12))
+        sections = ttk.Notebook(outer)
+        sections.pack(fill="both", expand=True)
+
+        upload = ttk.Frame(sections, style="Card.TFrame", padding=16)
+        sections.add(upload, text="Kirim dokumen")
+        ttk.Label(upload, text="Kirim dokumen untuk dicetak", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            upload,
+            text="PDF, DOCX, XLSX, CSV, JPG, JPEG · maksimal 50 MB. Microsoft Office diperlukan untuk DOCX/XLSX/CSV.",
+            style="Muted.TLabel",
+            wraplength=530,
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 11))
+        ttk.Button(upload, text="Pilih dokumen…", command=self.choose_document).grid(row=2, column=0, sticky="w")
+        ttk.Button(upload, text="Kirim untuk dicetak", style="Primary.TButton", command=self.send_document).grid(row=2, column=1, sticky="e")
+        ttk.Label(upload, textvariable=self.selected_document, style="Muted.TLabel", wraplength=530).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        upload.columnconfigure(0, weight=1)
+        upload.columnconfigure(1, weight=1)
+
+        startup = ttk.Frame(sections, style="Card.TFrame", padding=(16, 11))
+        sections.add(startup, text="Otomatis")
         ttk.Checkbutton(
             startup,
             text="Jalankan otomatis saat login Windows dan tetap di system tray",
@@ -243,8 +261,8 @@ class ClientApp:
             wraplength=560,
         ).pack(anchor="w", pady=(5, 0))
 
-        printer = ttk.Frame(outer, style="Card.TFrame", padding=16)
-        printer.pack(fill="x", pady=(0, 12))
+        printer = ttk.Frame(sections, style="Card.TFrame", padding=16)
+        sections.add(printer, text="Printer Windows")
         ttk.Label(printer, text="Cetak dari aplikasi Windows", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(
             printer,
@@ -255,21 +273,6 @@ class ClientApp:
         ttk.Button(printer, text="Pasang printer IPP", command=self.install_printer).grid(row=2, column=0, sticky="w")
         ttk.Button(printer, text="Hapus printer", command=self.remove_printer).grid(row=2, column=1, sticky="w", padx=(8, 0))
         ttk.Label(printer, textvariable=self.printer_status, style="Muted.TLabel").grid(row=3, column=0, columnspan=2, sticky="w", pady=(9, 0))
-
-        upload = ttk.Frame(outer, style="Card.TFrame", padding=16)
-        upload.pack(fill="both", expand=True)
-        ttk.Label(upload, text="Kirim dokumen untuk dicetak", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(
-            upload,
-            text="PDF, DOCX, XLSX, CSV, JPG, JPEG · maksimal 50 MB. Microsoft Office diperlukan untuk DOCX/XLSX/CSV.",
-            style="Muted.TLabel",
-            wraplength=530,
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 11))
-        ttk.Button(upload, text="Pilih dokumen…", command=self.choose_document).grid(row=2, column=0, sticky="w")
-        ttk.Button(upload, text="Kirim untuk dicetak", style="Primary.TButton", command=self.send_document).grid(row=2, column=1, sticky="e")
-        ttk.Label(upload, textvariable=self.selected_document, style="Muted.TLabel", wraplength=530).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
-        upload.columnconfigure(0, weight=1)
-        upload.columnconfigure(1, weight=1)
 
     def _address(self) -> HostAddress:
         return parse_host(self.host_var.get())

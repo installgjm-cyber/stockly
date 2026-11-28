@@ -1,0 +1,43 @@
+import tkinter as tk
+import unittest
+from tkinter import ttk
+
+from maz_print.client_app import ClientApp
+
+
+class ClientUITests(unittest.TestCase):
+    def test_document_upload_tab_is_the_default_visible_tab(self):
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            app = ClientApp.__new__(ClientApp)
+            app.root = root
+            app.host_var = tk.StringVar(root)
+            app.code_var = tk.StringVar(root)
+            app.status_var = tk.StringVar(root)
+            app.selected_document = tk.StringVar(root)
+            app.printer_status = tk.StringVar(root)
+            app.autostart_var = tk.BooleanVar(root)
+            app._build_ui()
+            root.update_idletasks()
+
+            outer = root.winfo_children()[0]
+            notebook = next(
+                child
+                for child in outer.winfo_children()
+                if isinstance(child, ttk.Notebook)
+            )
+            tabs = notebook.tabs()
+            self.assertEqual(notebook.tab(tabs[0], "text"), "Kirim dokumen")
+            upload_tab = notebook.nametowidget(tabs[0])
+            self.assertTrue(any(
+                isinstance(child, ttk.Button)
+                and child.cget("text") == "Pilih dokumen…"
+                for child in upload_tab.winfo_children()
+            ))
+        finally:
+            root.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()
