@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
 from . import ipp
-from .printing import PrintQueue, PrintJob
+from .printing import PrintJob, PrintQueue, document_filetype
 from .protocol import MAX_DOCUMENT_BYTES
 
 PAIR_LIMIT = 5
@@ -357,10 +357,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if request.operation == ipp.OP_PRINT_JOB:
             document_format = request.text("document-format", "application/octet-stream").lower()
             job_name = request.text("job-name", "Cetak dari Windows")
-            if not _is_pdf(request.document):
+            if not document_filetype(request.document):
                 message = (
-                    f"Format {document_format} tidak didukung; Windows mengirim dokumen "
-                    "selain PDF. Gunakan Kirim PDF di Maz-Print Client."
+                    f"Format {document_format} berisi data yang bukan PDF/XPS. "
+                    "Gunakan Kirim PDF di Maz-Print Client."
                 )
                 job = self.state.create_ipp_job(job_name, self.client_ip)
                 self.state.fail_ipp_document(job.job_id, self.client_ip, message)
@@ -385,10 +385,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return response.finish()
         if request.operation == ipp.OP_CREATE_JOB:
             document_format = request.text("document-format", "application/pdf").lower()
-            if document_format not in ("application/pdf", "application/octet-stream"):
+            if document_format not in (*ipp.DOCUMENT_FORMATS, "application/octet-stream"):
                 message = (
-                    f"Format {document_format} tidak didukung; Windows mengirim dokumen "
-                    "selain PDF. Gunakan Kirim PDF di Maz-Print Client."
+                    f"Format {document_format} tidak didukung. "
+                    "Gunakan Kirim PDF di Maz-Print Client."
                 )
                 job = self.state.create_ipp_job(
                     request.text("job-name", "Cetak dari Windows"),
@@ -416,10 +416,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if request.operation == ipp.OP_SEND_DOCUMENT:
             job_id = request.integer("job-id")
             document_format = request.text("document-format", "application/octet-stream").lower()
-            if not _is_pdf(request.document):
+            if not document_filetype(request.document):
                 message = (
-                    f"Client mengirim {document_format}, bukan PDF. "
-                    "Driver cetak Windows harus mengirim application/pdf."
+                    f"Format {document_format} berisi data yang bukan PDF/XPS. "
+                    "Driver cetak Windows harus mengirim PDF atau XPS."
                 )
                 self.state.fail_ipp_document(job_id, self.client_ip, message)
                 return ipp.error_response(
@@ -465,7 +465,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _validate_job(request: ipp.IPPRequest) -> bytes:
         document_format = request.text("document-format", "application/octet-stream").lower()
-        if document_format not in ("application/pdf", "application/octet-stream"):
+        if document_format not in (*ipp.DOCUMENT_FORMATS, "application/octet-stream"):
             return ipp.error_response(
                 request, ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED,
                 f"Format {document_format} tidak didukung; kirim PDF."

@@ -45,7 +45,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_ipp_attributes_and_pdf_job_are_served_to_paired_client(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
-        with patch("maz_print.printing.print_pdf") as print_pdf:
+        with patch("maz_print.printing.print_document") as print_document:
             server = GatewayHTTPServer(("127.0.0.1", 0), state)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -61,7 +61,10 @@ class GatewayTests(unittest.TestCase):
                 self.assertEqual(response.status, 200)
                 self.assertEqual(response.getheader("Content-Type"), "application/ipp")
                 attributes = ipp.parse_request(attributes_body)
-                self.assertEqual(attributes.text("document-format-supported"), "application/pdf")
+                self.assertEqual(
+                    [value.decode("ascii") for value in attributes.values("document-format-supported")],
+                    list(ipp.DOCUMENT_FORMATS),
+                )
                 self.assertEqual(
                     [struct.unpack(">i", value)[0] for value in attributes.values("orientation-requested-supported")],
                     [3, 4],
@@ -90,7 +93,7 @@ class GatewayTests(unittest.TestCase):
                 job_id = result.integer("job-id")
                 self.assertGreater(job_id, 0)
                 state.print_queue._queue.join()
-                print_pdf.assert_called_once_with(PDF, "Test printer", "test.pdf", 4)
+                print_document.assert_called_once_with(PDF, "Test printer", "test.pdf", 4)
                 self.assertEqual(state.print_queue.get_job(job_id).status, "Selesai")
             finally:
                 connection.close()
@@ -100,7 +103,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_pdf_upload_rejects_non_pdf(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
-        with patch("maz_print.printing.print_pdf"):
+        with patch("maz_print.printing.print_document"):
             server = GatewayHTTPServer(("127.0.0.1", 0), state)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -122,7 +125,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_ipp_non_pdf_creates_failed_job_with_format_detail(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
-        with patch("maz_print.printing.print_pdf"):
+        with patch("maz_print.printing.print_document"):
             server = GatewayHTTPServer(("127.0.0.1", 0), state)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -178,7 +181,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_create_job_then_chunked_send_document_finishes_pdf_job(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
-        with patch("maz_print.printing.print_pdf") as print_pdf:
+        with patch("maz_print.printing.print_document") as print_document:
             server = GatewayHTTPServer(("127.0.0.1", 0), state)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -239,7 +242,7 @@ class GatewayTests(unittest.TestCase):
                 send_response = ipp.parse_request(response_body)
                 self.assertEqual(send_response.operation, ipp.STATUS_OK)
                 state.print_queue._queue.join()
-                print_pdf.assert_called_once_with(PDF, "Test printer", "Windows document", 3)
+                print_document.assert_called_once_with(PDF, "Test printer", "Windows document", 3)
                 self.assertEqual(state.print_queue.get_job(job_id).status, "Selesai")
             finally:
                 connection.close()

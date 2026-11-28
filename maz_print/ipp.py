@@ -34,7 +34,11 @@ OP_GET_JOB_ATTRIBUTES = 0x0009
 OP_GET_JOBS = 0x000A
 OP_GET_PRINTER_ATTRIBUTES = 0x000B
 
-DOCUMENT_FORMATS = ("application/pdf",)
+DOCUMENT_FORMATS = (
+    "application/pdf",
+    "application/vnd.ms-xpsdocument",
+    "application/oxps",
+)
 ATTRS_CHARSET = ("attributes-charset", TAG_CHARSET, "utf-8")
 ATTRS_LANGUAGE = ("attributes-natural-language", TAG_LANGUAGE, "en")
 
@@ -157,7 +161,8 @@ def printer_attributes(
     response.text("uri-authentication-supported", TAG_KEYWORD, "none")
     response.text("uri-security-supported", TAG_KEYWORD, "none")
     response.text("document-format-default", TAG_MIME, "application/pdf")
-    response.attribute("document-format-supported", TAG_MIME, b"application/pdf")
+    for document_format in DOCUMENT_FORMATS:
+        response.text("document-format-supported", TAG_MIME, document_format)
     response.attribute("charset-supported", TAG_CHARSET, b"utf-8")
     response.attribute("natural-language-supported", TAG_LANGUAGE, b"en")
     response.integer("printer-state", printer_state, TAG_ENUM)

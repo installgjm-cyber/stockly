@@ -171,7 +171,7 @@ class HostApp:
         self.jobs_view.pack(fill="both", expand=True)
         footer = ttk.Label(
             outer,
-            text="Server hanya menerima PDF dan meneruskannya melalui driver printer lokal. Jaringan privat yang sama diperlukan.",
+            text="IPP menerima PDF/XPS dan meneruskannya melalui driver printer lokal; pengiriman langsung dari Client memakai PDF.",
             style="Muted.TLabel",
         )
         footer.pack(anchor="w", pady=(11, 0))

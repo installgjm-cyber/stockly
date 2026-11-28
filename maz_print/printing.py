@@ -8,6 +8,8 @@ import time
 import uuid
 from ctypes import wintypes
 from dataclasses import dataclass, field
+from io import BytesIO
+from zipfile import BadZipFile, ZipFile
 
 import pymupdf as fitz
 import win32print
@@ -21,12 +23,30 @@ DMORIENT_PORTRAIT = 1
 DMORIENT_LANDSCAPE = 2
 
 
+def document_filetype(document: bytes) -> str | None:
+    if document.startswith(b"%PDF-"):
+        return "pdf"
+    if not document.startswith(b"PK"):
+        return None
+    try:
+        with ZipFile(BytesIO(document)) as package:
+            parts = {name.casefold() for name in package.namelist()}
+    except BadZipFile:
+        return None
+    if "[content_types].xml" in parts and any(
+        name.rsplit("/", 1)[-1] == "fixeddocumentsequence.fdseq"
+        for name in parts
+    ):
+        return "xps"
+    return None
+
+
 @dataclass
 class PrintJob:
     job_id: int
     name: str
     client: str
-    pdf: bytes = field(repr=False)
+    document: bytes = field(repr=False)
     source: str = "PDF"
     status: str = "Menunggu"
     created_at: float = field(default_factory=time.time)
@@ -52,10 +72,10 @@ class PrintQueue:
         source: str = "PDF",
         orientation_requested: int | None = None,
     ) -> PrintJob:
-        if not document.startswith(b"%PDF-"):
-            raise ValueError("Server hanya menerima dokumen PDF.")
         if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
             raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
+        if not document_filetype(document):
+            raise ValueError("Server hanya menerima dokumen PDF atau XPS.")
         job = self.reserve(name, client, source, orientation_requested)
         self.submit_reserved(job, document)
         return job
@@ -85,14 +105,14 @@ class PrintQueue:
         return job
 
     def submit_reserved(self, job: PrintJob, document: bytes) -> None:
-        if not document.startswith(b"%PDF-"):
-            raise ValueError("Server hanya menerima dokumen PDF.")
         if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
             raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
+        if not document_filetype(document):
+            raise ValueError("Server hanya menerima dokumen PDF atau XPS.")
         with self._lock:
             if job not in self.jobs or job.status != "Menunggu dokumen":
                 raise ValueError("Pekerjaan sudah dibatalkan atau tidak tersedia.")
-            job.pdf = document
+            job.document = document
             job.status = "Menunggu"
         self._queue.put(job)
 
@@ -113,7 +133,7 @@ class PrintQueue:
             if not job or job.status not in ("Menunggu", "Menunggu dokumen"):
                 return False
             job.status = "Dibatalkan"
-            job.pdf = b""
+            job.document = b""
             return True
 
     def snapshot(self) -> list[dict[str, str]]:
@@ -142,20 +162,20 @@ class PrintQueue:
                     continue
                 job.status = "Mencetak"
             try:
-                print_pdf(
-                    job.pdf,
+                print_document(
+                    job.document,
                     self.printer_name,
                     job.name,
                     job.orientation_requested,
                 )
                 with self._lock:
                     job.status = "Selesai"
-                    job.pdf = b""
+                    job.document = b""
             except Exception as error:
                 with self._lock:
                     job.status = "Gagal"
                     job.error = str(error)[:250]
-                    job.pdf = b""
+                    job.document = b""
             finally:
                 self._queue.task_done()
 
@@ -343,7 +363,7 @@ def _render_page_to_dc(hdc: int, page: fitz.Page) -> None:
         raise _gdi_error("Mengirim halaman ke driver printer")
 
 
-def print_pdf(
+def print_document(
     document: bytes,
     printer_name: str,
     job_name: str,
@@ -354,14 +374,17 @@ def print_pdf(
     if printer_name not in installed_printers():
         raise RuntimeError(f"Printer '{printer_name}' tidak terpasang atau tidak tersedia di laptop server.")
     try:
-        pdf = fitz.open(stream=document, filetype="pdf")
+        filetype = document_filetype(document)
+        if filetype is None:
+            raise ValueError("Format dokumen bukan PDF atau XPS yang valid.")
+        document_file = fitz.open(stream=document, filetype=filetype)
     except Exception as error:
-        raise ValueError(f"PDF tidak dapat dibuka: {error}") from error
-    if pdf.page_count < 1 or pdf.page_count > MAX_PAGES:
-        pdf.close()
-        raise ValueError(f"PDF harus berisi 1 hingga {MAX_PAGES} halaman.")
+        raise ValueError(f"Dokumen cetak tidak dapat dibuka: {error}") from error
+    if document_file.page_count < 1 or document_file.page_count > MAX_PAGES:
+        document_file.close()
+        raise ValueError(f"Dokumen harus berisi 1 hingga {MAX_PAGES} halaman.")
 
-    first_page = pdf[0].rect
+    first_page = document_file[0].rect
     landscape = _landscape_for_page(
         first_page.width, first_page.height, orientation_requested
     )
@@ -369,7 +392,7 @@ def print_pdf(
     try:
         devmode_buffer = _printer_devmode(printer_name, landscape)
     except (OSError, RuntimeError, ValueError):
-        pdf.close()
+        document_file.close()
         raise
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
     gdi32.CreateDCW.argtypes = [
@@ -392,7 +415,7 @@ def print_pdf(
         None, printer_name, None, ctypes.cast(devmode_buffer, ctypes.c_void_p)
     )
     if not hdc:
-        pdf.close()
+        document_file.close()
         raise _gdi_error("Membuka printer")
     doc_started = False
     try:
@@ -400,7 +423,7 @@ def print_pdf(
         if gdi32.StartDocW(hdc, ctypes.byref(info)) <= 0:
             raise _gdi_error("Memulai pekerjaan cetak")
         doc_started = True
-        for page in pdf:
+        for page in document_file:
             if gdi32.StartPage(hdc) <= 0:
                 raise _gdi_error("Memulai halaman cetak")
             _render_page_to_dc(hdc, page)
@@ -415,4 +438,4 @@ def print_pdf(
         raise
     finally:
         gdi32.DeleteDC(hdc)
-        pdf.close()
+        document_file.close()

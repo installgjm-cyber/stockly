@@ -55,13 +55,15 @@ class IPPProtocolTests(unittest.TestCase):
         self.assertEqual(struct.unpack(">BBHI", response[:8]), (2, 0, ipp.STATUS_OK, 99))
         self.assertEqual(response[-1], ipp.END_OF_ATTRIBUTES)
 
-    def test_printer_attributes_advertise_pdf_only(self):
+    def test_printer_attributes_advertise_supported_print_formats(self):
         request = ipp.parse_request(
             build_request(ipp.OP_GET_PRINTER_ATTRIBUTES, 7, [])
         )
         response = ipp.printer_attributes(request, "ipp://server:8765/ipp/print", 0, 3, "Ready")
 
         self.assertIn(b"application/pdf", response)
+        self.assertIn(b"application/vnd.ms-xpsdocument", response)
+        self.assertIn(b"application/oxps", response)
         self.assertNotIn(b"application/octet-stream", response)
 
 
