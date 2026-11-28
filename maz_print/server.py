@@ -320,6 +320,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     def _ipp_request(self) -> None:
         if not self.state.is_paired(self.client_ip):
+            self.state.log(
+                f"IPP ditolak: alamat client {self.client_ip} belum dipasangkan."
+            )
             return self._send_text(403, "Client belum dipasangkan.")
         if self.headers.get_content_type() != "application/ipp":
             return self._send_text(415, "IPP content-type is required.")
@@ -353,13 +356,19 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return self._validate_job(request)
         if request.operation == ipp.OP_PRINT_JOB:
             document_format = request.text("document-format", "application/octet-stream").lower()
+            job_name = request.text("job-name", "Cetak dari Windows")
             if not _is_pdf(request.document):
+                message = (
+                    f"Format {document_format} tidak didukung; Windows mengirim dokumen "
+                    "selain PDF. Gunakan Kirim PDF di Maz-Print Client."
+                )
+                job = self.state.create_ipp_job(job_name, self.client_ip)
+                self.state.fail_ipp_document(job.job_id, self.client_ip, message)
                 return ipp.error_response(
                     request,
                     ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED,
-                    f"Dokumen {document_format} tidak didukung. Pilih PDF atau kirim PDF dari Maz-Print Client."
+                    message,
                 )
-            job_name = request.text("job-name", "Cetak dari Windows")
             job = self.state.enqueue(
                 job_name,
                 self.client_ip,
@@ -377,10 +386,19 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if request.operation == ipp.OP_CREATE_JOB:
             document_format = request.text("document-format", "application/pdf").lower()
             if document_format not in ("application/pdf", "application/octet-stream"):
+                message = (
+                    f"Format {document_format} tidak didukung; Windows mengirim dokumen "
+                    "selain PDF. Gunakan Kirim PDF di Maz-Print Client."
+                )
+                job = self.state.create_ipp_job(
+                    request.text("job-name", "Cetak dari Windows"),
+                    self.client_ip,
+                )
+                self.state.fail_ipp_document(job.job_id, self.client_ip, message)
                 return ipp.error_response(
                     request,
                     ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED,
-                    f"Format {document_format} tidak didukung; hanya PDF yang dapat dicetak."
+                    message,
                 )
             job_name = request.text("job-name", "Cetak dari Windows")
             job = self.state.create_ipp_job(
@@ -463,7 +481,7 @@ def _orientation_requested(request: ipp.IPPRequest) -> int | None:
     if not request.values("orientation-requested"):
         return None
     orientation = request.integer("orientation-requested", -1)
-    if orientation not in (3, 4):
+    if orientation not in (3, 4, 5, 6):
         raise ValueError("Orientasi cetak IPP tidak valid.")
     return orientation
 

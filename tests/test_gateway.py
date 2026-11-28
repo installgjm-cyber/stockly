@@ -120,6 +120,62 @@ class GatewayTests(unittest.TestCase):
                 server.server_close()
                 state.print_queue._queue.put(None)
 
+    def test_ipp_non_pdf_creates_failed_job_with_format_detail(self):
+        state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
+        with patch("maz_print.printing.print_pdf"):
+            server = GatewayHTTPServer(("127.0.0.1", 0), state)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                request = ipp_request(
+                    ipp.OP_PRINT_JOB,
+                    30,
+                    [
+                        (ipp.TAG_MIME, "document-format", b"application/vnd.ms-xpsdocument"),
+                        (ipp.TAG_NAME, "job-name", b"Windows 10 document"),
+                    ],
+                    b"not a PDF",
+                )
+                connection.request(
+                    "POST", "/ipp/print", body=request,
+                    headers={"Content-Type": "application/ipp"},
+                )
+                response = connection.getresponse()
+                result = ipp.parse_request(response.read())
+
+                self.assertEqual(result.operation, ipp.STATUS_DOCUMENT_FORMAT_NOT_SUPPORTED)
+                job = state.get_jobs()[0]
+                self.assertEqual(job["status"], "Gagal")
+                self.assertIn("application/vnd.ms-xpsdocument", job["error"])
+            finally:
+                connection.close()
+                server.shutdown()
+                server.server_close()
+                state.print_queue._queue.put(None)
+
+    def test_unpaired_ipp_client_is_logged_with_its_source_ip(self):
+        state = GatewayState("Test printer")
+        server = GatewayHTTPServer(("127.0.0.1", 0), state)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        try:
+            request = ipp_request(ipp.OP_GET_PRINTER_ATTRIBUTES, 31, [])
+            connection.request(
+                "POST", "/ipp/print", body=request,
+                headers={"Content-Type": "application/ipp"},
+            )
+            response = connection.getresponse()
+
+            self.assertEqual(response.status, 403)
+            self.assertIn("127.0.0.1", state.logs.get_nowait())
+        finally:
+            connection.close()
+            server.shutdown()
+            server.server_close()
+            state.print_queue._queue.put(None)
+
     def test_create_job_then_chunked_send_document_finishes_pdf_job(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
         with patch("maz_print.printing.print_pdf") as print_pdf:

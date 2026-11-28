@@ -277,9 +277,9 @@ def _landscape_for_page(
     page_height: float,
     orientation_requested: int | None,
 ) -> bool:
-    if orientation_requested == 3:
+    if orientation_requested in (3, 6):
         return False
-    if orientation_requested == 4:
+    if orientation_requested in (4, 5):
         return True
     return page_width > page_height
 

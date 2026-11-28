@@ -12,6 +12,8 @@ class PrintingOrientationTests(unittest.TestCase):
     def test_ipp_orientation_overrides_pdf_page_dimensions(self):
         self.assertFalse(printing._landscape_for_page(842, 595, 3))
         self.assertTrue(printing._landscape_for_page(595, 842, 4))
+        self.assertFalse(printing._landscape_for_page(842, 595, 6))
+        self.assertTrue(printing._landscape_for_page(595, 842, 5))
 
     def test_devmode_orientation_preserves_other_printer_flags(self):
         buffer = ctypes.create_string_buffer(
