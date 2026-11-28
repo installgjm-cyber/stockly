@@ -1,0 +1,316 @@
+from __future__ import annotations
+
+import ctypes
+import argparse
+import json
+import os
+import socket
+import subprocess
+import tkinter as tk
+import urllib.error
+import urllib.request
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from .protocol import GatewayError, HostAddress, PRINTER_QUEUE_NAME, pair_with_host, parse_host, submit_pdf
+
+APP_TITLE = "CetakKu Client"
+CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "CetakKu"
+CONFIG_FILE = CONFIG_DIR / "client.json"
+
+
+def load_config() -> dict:
+    if not CONFIG_FILE.exists():
+        return {}
+    try:
+        value = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"Konfigurasi client tidak dapat dibaca: {error}") from error
+    if not isinstance(value, dict):
+        raise RuntimeError("Format konfigurasi client tidak valid.")
+    return value
+
+
+def save_config(value: dict) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    temporary = CONFIG_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(CONFIG_FILE)
+
+
+def is_admin() -> bool:
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError):
+        return False
+
+
+def powershell_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def install_ipp_printer(address: HostAddress) -> tuple[bool, str]:
+    if os.name != "nt":
+        return False, "Pemasangan printer jaringan hanya didukung pada Windows."
+    if not is_admin():
+        return False, "Jalankan CetakKu Client dengan klik kanan → Run as administrator untuk memasang printer."
+    name = powershell_quote(PRINTER_QUEUE_NAME)
+    url = powershell_quote(address.ipp_url)
+    script = (
+        "$ErrorActionPreference='Stop'; "
+        "$cmd=Get-Command Add-Printer -ErrorAction SilentlyContinue; "
+        "if (-not $cmd -or -not $cmd.Parameters.ContainsKey('IppURL')) { "
+        "Write-Output 'IPPURL_UNAVAILABLE'; exit 0 }; "
+        f"$existing=Get-Printer -Name {name} -ErrorAction SilentlyContinue; "
+        "if ($existing) { Write-Output 'PRINTER_EXISTS'; exit 0 }; "
+        f"Add-Printer -Name {name} -IppURL {url}; "
+        "Write-Output 'PRINTER_ADDED'"
+    )
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+        capture_output=True,
+        text=True,
+        timeout=90,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        check=False,
+    )
+    if result.returncode:
+        details = (result.stderr or result.stdout).strip()
+        return False, details or f"PowerShell gagal (kode {result.returncode})."
+    if "IPPURL_UNAVAILABLE" in result.stdout:
+        return False, (
+            "Windows ini tidak menyediakan pemasangan IPP otomatis. CetakKu Client membuka "
+            "pengaturan printer agar Anda dapat mencoba menambah printer melalui URL IPP.\n\n"
+            f"URL: {address.ipp_url}\n\n"
+            "Pada dialog Add Printer, gunakan opsi printer melalui URL/Internet, bukan alamat "
+            "printer bersama SMB. Jika Windows tidak menerima URL ini, gunakan Kirim PDF dari "
+            "aplikasi CetakKu pada perangkat ini."
+        )
+    if "PRINTER_EXISTS" in result.stdout:
+        return True, "Printer CetakKu sudah terpasang di Windows."
+    return True, "Printer CetakKu berhasil dipasang. Pilih printer ini dari dialog Print aplikasi Windows."
+
+
+def remove_ipp_printer() -> tuple[bool, str]:
+    if not is_admin():
+        return False, "Jalankan CetakKu Client sebagai administrator untuk menghapus printer."
+    name = powershell_quote(PRINTER_QUEUE_NAME)
+    script = (
+        "$ErrorActionPreference='Stop'; "
+        f"$existing=Get-Printer -Name {name} -ErrorAction SilentlyContinue; "
+        "if ($existing) { Remove-Printer -Name $existing.Name }; "
+        "Write-Output 'PRINTER_REMOVED'"
+    )
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        check=False,
+    )
+    if result.returncode:
+        details = (result.stderr or result.stdout).strip()
+        return False, details or f"PowerShell gagal (kode {result.returncode})."
+    return True, "Printer CetakKu dihapus dari Windows."
+
+
+def fetch_status(address: HostAddress) -> dict:
+    request = urllib.request.Request(f"{address.base_url}/api/status", method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return json.loads(response.read(64 * 1024).decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        details = error.read(2048).decode("utf-8", errors="replace")
+        raise GatewayError(details or f"Server menolak permintaan ({error.code}).") from error
+    except (urllib.error.URLError, TimeoutError) as error:
+        raise GatewayError(f"Tidak dapat membaca status server: {error}") from error
+
+
+class ClientApp:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title(APP_TITLE)
+        self.root.geometry("680x535")
+        self.root.minsize(580, 475)
+        self.root.configure(bg="#f4f6fb")
+        self.config = load_config()
+        self.host_var = tk.StringVar(value=self.config.get("host", ""))
+        self.code_var = tk.StringVar()
+        self.status_var = tk.StringVar(value="Belum terhubung")
+        self.selected_pdf = tk.StringVar(value="Belum ada PDF dipilih")
+        self.printer_status = tk.StringVar(value="Printer Windows belum diperiksa")
+        self._build_ui()
+        self.root.after(5000, self._refresh_status)
+
+    def _build_ui(self) -> None:
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure("TFrame", background="#f4f6fb")
+        style.configure("Card.TFrame", background="#ffffff")
+        style.configure("TLabel", background="#f4f6fb", foreground="#243247", font=("Segoe UI", 10))
+        style.configure("Title.TLabel", font=("Segoe UI", 19, "bold"))
+        style.configure("Muted.TLabel", foreground="#778397", font=("Segoe UI", 9))
+        style.configure("Card.TLabel", background="#ffffff", foreground="#243247", font=("Segoe UI", 10))
+        style.configure("CardTitle.TLabel", background="#ffffff", foreground="#243247", font=("Segoe UI", 12, "bold"))
+        style.configure("Primary.TButton", font=("Segoe UI", 10, "bold"), padding=(12, 8))
+        style.configure("TButton", padding=(9, 6))
+
+        outer = ttk.Frame(self.root, padding=22)
+        outer.pack(fill="both", expand=True)
+        ttk.Label(outer, text="CetakKu Client", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            outer,
+            text="Hubungkan laptop ini ke printer USB yang dibagikan oleh laptop server.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(5, 15))
+
+        pairing = ttk.Frame(outer, style="Card.TFrame", padding=16)
+        pairing.pack(fill="x", pady=(0, 12))
+        ttk.Label(pairing, text="Sambungkan ke server", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(pairing, text="Alamat IP / nama laptop server", style="Card.TLabel").grid(row=1, column=0, sticky="w", pady=(12, 5))
+        ttk.Entry(pairing, textvariable=self.host_var, width=28).grid(row=2, column=0, sticky="ew")
+        ttk.Label(pairing, text="Kode 8 angka", style="Card.TLabel").grid(row=1, column=1, sticky="w", padx=(10, 0), pady=(12, 5))
+        ttk.Entry(pairing, textvariable=self.code_var, width=13, show="•").grid(row=2, column=1, sticky="ew", padx=(10, 0))
+        ttk.Button(pairing, text="Hubungkan", style="Primary.TButton", command=self.pair).grid(row=2, column=2, padx=(10, 0))
+        ttk.Label(pairing, textvariable=self.status_var, style="Muted.TLabel").grid(row=3, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        pairing.columnconfigure(0, weight=1)
+
+        printer = ttk.Frame(outer, style="Card.TFrame", padding=16)
+        printer.pack(fill="x", pady=(0, 12))
+        ttk.Label(printer, text="Cetak dari aplikasi Windows", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            printer,
+            text="Pasang antrean IPP CetakKu agar printer muncul pada dialog Print. Instalasi memerlukan administrator.",
+            style="Muted.TLabel",
+            wraplength=560,
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 10))
+        ttk.Button(printer, text="Pasang printer IPP", command=self.install_printer).grid(row=2, column=0, sticky="w")
+        ttk.Button(printer, text="Hapus printer", command=self.remove_printer).grid(row=2, column=1, sticky="w", padx=(8, 0))
+        ttk.Label(printer, textvariable=self.printer_status, style="Muted.TLabel").grid(row=3, column=0, columnspan=2, sticky="w", pady=(9, 0))
+
+        upload = ttk.Frame(outer, style="Card.TFrame", padding=16)
+        upload.pack(fill="both", expand=True)
+        ttk.Label(upload, text="Kirim PDF dari aplikasi CetakKu", style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(upload, text="Pilih dokumen PDF maksimal 50 MB. Pekerjaan akan masuk ke antrean laptop server.", style="Muted.TLabel").grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 11))
+        ttk.Button(upload, text="Pilih PDF…", command=self.choose_pdf).grid(row=2, column=0, sticky="w")
+        ttk.Button(upload, text="Kirim untuk dicetak", style="Primary.TButton", command=self.send_pdf).grid(row=2, column=1, sticky="e")
+        ttk.Label(upload, textvariable=self.selected_pdf, style="Muted.TLabel", wraplength=530).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        upload.columnconfigure(0, weight=1)
+        upload.columnconfigure(1, weight=1)
+
+    def _address(self) -> HostAddress:
+        return parse_host(self.host_var.get())
+
+    def pair(self) -> None:
+        try:
+            address = self._address()
+            pair_with_host(address, self.code_var.get(), socket.gethostname())
+            self.config["host"] = address.host
+            self.config["paired"] = True
+            save_config(self.config)
+        except (ValueError, GatewayError, OSError) as error:
+            self.status_var.set("Gagal terhubung.")
+            messagebox.showerror("CetakKu Client", str(error))
+            return
+        self.status_var.set(f"Terhubung ke {address.host}. Server menyimpan IP client ini untuk akses cetak.")
+        self.code_var.set("")
+        messagebox.showinfo("Pairing berhasil", "Client terdaftar. Anda dapat memasang antrean IPP atau mengirim PDF.")
+
+    def install_printer(self) -> None:
+        try:
+            address = self._address()
+            result = fetch_status(address)
+            if not self.config.get("paired"):
+                messagebox.showerror("Client belum dipasangkan", "Hubungkan client dengan kode pairing di server terlebih dahulu.")
+                return
+            if not result.get("printer"):
+                raise GatewayError("Server tidak melaporkan printer aktif.")
+        except (ValueError, GatewayError) as error:
+            messagebox.showerror("Tidak dapat memasang printer", str(error))
+            return
+        success, message = install_ipp_printer(address)
+        self.printer_status.set(message)
+        if success:
+            messagebox.showinfo("CetakKu Client", message)
+        else:
+            if "tidak menyediakan pemasangan IPP otomatis" in message:
+                try:
+                    subprocess.Popen(["control.exe", "printers"])
+                except OSError as error:
+                    message = f"{message}\n\nPengaturan printer gagal dibuka otomatis: {error}"
+                messagebox.showwarning("Pemasangan IPP manual", message)
+            else:
+                messagebox.showerror("CetakKu Client", message)
+
+    def remove_printer(self) -> None:
+        success, message = remove_ipp_printer()
+        self.printer_status.set(message)
+        if success:
+            messagebox.showinfo("CetakKu Client", message)
+        else:
+            messagebox.showerror("CetakKu Client", message)
+
+    def choose_pdf(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Pilih dokumen PDF",
+            filetypes=[("Dokumen PDF", "*.pdf")],
+        )
+        if path:
+            self.config["selected_pdf"] = path
+            self.selected_pdf.set(path)
+
+    def send_pdf(self) -> None:
+        path = self.config.get("selected_pdf", "")
+        if not path or not Path(path).is_file():
+            path = filedialog.askopenfilename(title="Pilih dokumen PDF", filetypes=[("Dokumen PDF", "*.pdf")])
+            if not path:
+                return
+            self.config["selected_pdf"] = path
+            self.selected_pdf.set(path)
+        try:
+            address = self._address()
+            if not self.config.get("paired"):
+                raise GatewayError("Hubungkan client menggunakan kode pairing sebelum mengirim pekerjaan.")
+            job_id = submit_pdf(address, path)
+        except (ValueError, OSError, GatewayError) as error:
+            messagebox.showerror("Gagal mengirim PDF", str(error))
+            return
+        messagebox.showinfo("Pekerjaan dikirim", f"Pekerjaan #{job_id} telah diterima oleh laptop server.")
+        self._refresh_status()
+
+    def _refresh_status(self) -> None:
+        if self.config.get("paired") and self.host_var.get().strip():
+            try:
+                address = self._address()
+                status = fetch_status(address)
+                self.status_var.set(
+                    f"Terhubung ke {address.host} · {len(status.get('jobs', []))} pekerjaan terbaru · "
+                    f"{status.get('clients', 0)} client terdaftar"
+                )
+            except (ValueError, GatewayError):
+                self.status_var.set("Server belum dapat dijangkau. Periksa jaringan dan pastikan server berjalan.")
+        self.root.after(5000, self._refresh_status)
+
+
+def main() -> None:
+    if os.name != "nt":
+        raise SystemExit("CetakKu Client hanya mendukung Windows.")
+    parser = argparse.ArgumentParser(description=APP_TITLE)
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        parse_host("127.0.0.1")
+        return
+    root = tk.Tk()
+    try:
+        ClientApp(root)
+    except Exception as error:
+        messagebox.showerror(APP_TITLE, str(error))
+        root.destroy()
+        raise
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

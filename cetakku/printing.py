@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import ctypes
+import os
+import queue
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+
+import pymupdf as fitz
+import win32print
+
+from .protocol import MAX_DOCUMENT_BYTES
+
+MAX_PAGES = 300
+
+
+@dataclass
+class PrintJob:
+    job_id: int
+    name: str
+    client: str
+    pdf: bytes = field(repr=False)
+    source: str = "PDF"
+    status: str = "Menunggu"
+    created_at: float = field(default_factory=time.time)
+    error: str = ""
+
+
+class PrintQueue:
+    def __init__(self, printer_name: str):
+        self.printer_name = printer_name
+        self.jobs: list[PrintJob] = []
+        self._queue: queue.Queue[PrintJob | None] = queue.Queue()
+        self._lock = threading.Lock()
+        self._next_id = 1001
+        self._worker = threading.Thread(target=self._work, daemon=True)
+        self._worker.start()
+
+    def enqueue(self, name: str, client: str, document: bytes, source: str = "PDF") -> PrintJob:
+        if not document.startswith(b"%PDF-"):
+            raise ValueError("Server hanya menerima dokumen PDF.")
+        if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
+            raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
+        job = self.reserve(name, client, source)
+        self.submit_reserved(job, document)
+        return job
+
+    def reserve(self, name: str, client: str, source: str = "Windows IPP") -> PrintJob:
+        with self._lock:
+            if sum(job.status in ("Menunggu", "Mencetak", "Menunggu dokumen") for job in self.jobs) >= 20:
+                raise RuntimeError("Antrean penuh. Tunggu hingga ada pekerjaan selesai.")
+            job = PrintJob(self._next_id, name[:200] or "Cetak dari Windows", client[:64], b"", source, "Menunggu dokumen")
+            self._next_id += 1
+            self.jobs.insert(0, job)
+            del self.jobs[100:]
+        return job
+
+    def submit_reserved(self, job: PrintJob, document: bytes) -> None:
+        if not document.startswith(b"%PDF-"):
+            raise ValueError("Server hanya menerima dokumen PDF.")
+        if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
+            raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
+        with self._lock:
+            if job not in self.jobs or job.status != "Menunggu dokumen":
+                raise ValueError("Pekerjaan sudah dibatalkan atau tidak tersedia.")
+            job.pdf = document
+            job.status = "Menunggu"
+        self._queue.put(job)
+
+    def get_job(self, job_id: int) -> PrintJob | None:
+        with self._lock:
+            return next((job for job in self.jobs if job.job_id == job_id), None)
+
+    def cancel(self, job_id: int) -> bool:
+        with self._lock:
+            job = next((item for item in self.jobs if item.job_id == job_id), None)
+            if not job or job.status != "Menunggu":
+                return False
+            job.status = "Dibatalkan"
+            job.pdf = b""
+            return True
+
+    def snapshot(self) -> list[dict[str, str]]:
+        with self._lock:
+            return [
+                {
+                    "id": str(job.job_id),
+                    "name": job.name,
+                    "client": job.client,
+                    "status": job.status,
+                    "source": job.source,
+                    "error": job.error,
+                }
+                for job in self.jobs[:30]
+            ]
+
+    def _work(self) -> None:
+        while True:
+            job = self._queue.get()
+            if job is None:
+                self._queue.task_done()
+                return
+            with self._lock:
+                if job.status == "Dibatalkan":
+                    self._queue.task_done()
+                    continue
+                job.status = "Mencetak"
+            try:
+                print_pdf(job.pdf, self.printer_name, job.name)
+                with self._lock:
+                    job.status = "Selesai"
+                    job.pdf = b""
+            except Exception as error:
+                with self._lock:
+                    job.status = "Gagal"
+                    job.error = str(error)[:250]
+                    job.pdf = b""
+            finally:
+                self._queue.task_done()
+
+
+def installed_printers() -> list[str]:
+    flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+    return sorted({item["pPrinterName"] for item in win32print.EnumPrinters(flags, None, 2)})
+
+
+class DOCINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_int),
+        ("lpszDocName", ctypes.c_wchar_p),
+        ("lpszOutput", ctypes.c_wchar_p),
+        ("lpszDatatype", ctypes.c_wchar_p),
+        ("fwType", ctypes.c_uint),
+    ]
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", ctypes.c_uint32),
+        ("biWidth", ctypes.c_int32),
+        ("biHeight", ctypes.c_int32),
+        ("biPlanes", ctypes.c_uint16),
+        ("biBitCount", ctypes.c_uint16),
+        ("biCompression", ctypes.c_uint32),
+        ("biSizeImage", ctypes.c_uint32),
+        ("biXPelsPerMeter", ctypes.c_int32),
+        ("biYPelsPerMeter", ctypes.c_int32),
+        ("biClrUsed", ctypes.c_uint32),
+        ("biClrImportant", ctypes.c_uint32),
+    ]
+
+
+class BITMAPINFO(ctypes.Structure):
+    _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", ctypes.c_uint32 * 3)]
+
+
+def _gdi_error(action: str) -> OSError:
+    error = ctypes.get_last_error()
+    return OSError(error, f"{action} gagal (kode Windows {error}).")
+
+
+def _render_page_to_dc(hdc: int, page: fitz.Page) -> None:
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    gdi32.GetDeviceCaps.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    gdi32.GetDeviceCaps.restype = ctypes.c_int
+    printable_width = gdi32.GetDeviceCaps(hdc, 8)
+    printable_height = gdi32.GetDeviceCaps(hdc, 10)
+    offset_x = gdi32.GetDeviceCaps(hdc, 112)
+    offset_y = gdi32.GetDeviceCaps(hdc, 113)
+    dpi_x = gdi32.GetDeviceCaps(hdc, 88)
+    dpi_y = gdi32.GetDeviceCaps(hdc, 90)
+    if min(printable_width, printable_height, dpi_x, dpi_y) <= 0:
+        raise _gdi_error("Membaca area cetak")
+
+    scale = min(dpi_x, dpi_y, 300) / 72
+    pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB, alpha=False)
+    source_width, source_height = pixmap.width, pixmap.height
+    if source_width * source_height > 20_000_000:
+        raise ValueError("Ukuran halaman PDF terlalu besar untuk dicetak.")
+    row_bytes = (source_width * 3 + 3) & ~3
+    rgb = pixmap.samples
+    pixels = bytearray(row_bytes * source_height)
+    for source_y in range(source_height):
+        source_row = source_y * source_width * 3
+        target_row = source_y * row_bytes
+        for source_x in range(source_width):
+            src = source_row + source_x * 3
+            dst = target_row + source_x * 3
+            pixels[dst] = rgb[src + 2]
+            pixels[dst + 1] = rgb[src + 1]
+            pixels[dst + 2] = rgb[src]
+
+    page_width = page.rect.width
+    page_height = page.rect.height
+    fit_scale = min(printable_width / page_width, printable_height / page_height)
+    destination_width = max(1, int(page_width * fit_scale))
+    destination_height = max(1, int(page_height * fit_scale))
+    destination_x = offset_x + max(0, (printable_width - destination_width) // 2)
+    destination_y = offset_y + max(0, (printable_height - destination_height) // 2)
+    bmi = BITMAPINFO()
+    bmi.bmiHeader = BITMAPINFOHEADER(
+        ctypes.sizeof(BITMAPINFOHEADER), source_width, -source_height, 1, 24, 0,
+        len(pixels), 0, 0, 0, 0
+    )
+    gdi32.StretchDIBits.argtypes = [
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ctypes.POINTER(BITMAPINFO), ctypes.c_uint, ctypes.c_uint,
+    ]
+    gdi32.StretchDIBits.restype = ctypes.c_int
+    result = gdi32.StretchDIBits(
+        hdc, destination_x, destination_y, destination_width, destination_height,
+        0, 0, source_width, source_height,
+        ctypes.cast((ctypes.c_ubyte * len(pixels)).from_buffer(pixels), ctypes.c_void_p),
+        ctypes.byref(bmi), 0, 0x00CC0020
+    )
+    if result == 0 or result == -1:
+        raise _gdi_error("Mengirim halaman ke driver printer")
+
+
+def print_pdf(document: bytes, printer_name: str, job_name: str) -> None:
+    if os.name != "nt":
+        raise RuntimeError("Pencetakan hanya didukung pada Windows.")
+    if printer_name not in installed_printers():
+        raise RuntimeError(f"Printer '{printer_name}' tidak terpasang atau tidak tersedia di laptop server.")
+    try:
+        pdf = fitz.open(stream=document, filetype="pdf")
+    except Exception as error:
+        raise ValueError(f"PDF tidak dapat dibuka: {error}") from error
+    if pdf.page_count < 1 or pdf.page_count > MAX_PAGES:
+        pdf.close()
+        raise ValueError(f"PDF harus berisi 1 hingga {MAX_PAGES} halaman.")
+
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    gdi32.CreateDCW.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_void_p
+    ]
+    gdi32.CreateDCW.restype = ctypes.c_void_p
+    gdi32.StartDocW.argtypes = [ctypes.c_void_p, ctypes.POINTER(DOCINFOW)]
+    gdi32.StartDocW.restype = ctypes.c_int
+    gdi32.StartPage.argtypes = [ctypes.c_void_p]
+    gdi32.StartPage.restype = ctypes.c_int
+    gdi32.EndPage.argtypes = [ctypes.c_void_p]
+    gdi32.EndPage.restype = ctypes.c_int
+    gdi32.EndDoc.argtypes = [ctypes.c_void_p]
+    gdi32.EndDoc.restype = ctypes.c_int
+    gdi32.AbortDoc.argtypes = [ctypes.c_void_p]
+    gdi32.AbortDoc.restype = ctypes.c_int
+    gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+    gdi32.DeleteDC.restype = ctypes.c_bool
+    hdc = gdi32.CreateDCW("WINSPOOL", printer_name, None, None)
+    if not hdc:
+        pdf.close()
+        raise _gdi_error("Membuka printer")
+    doc_started = False
+    try:
+        info = DOCINFOW(ctypes.sizeof(DOCINFOW), job_name[:200], None, None, 0)
+        if gdi32.StartDocW(hdc, ctypes.byref(info)) <= 0:
+            raise _gdi_error("Memulai pekerjaan cetak")
+        doc_started = True
+        for page in pdf:
+            if gdi32.StartPage(hdc) <= 0:
+                raise _gdi_error("Memulai halaman cetak")
+            _render_page_to_dc(hdc, page)
+            if gdi32.EndPage(hdc) <= 0:
+                raise _gdi_error("Mengakhiri halaman cetak")
+        if gdi32.EndDoc(hdc) <= 0:
+            raise _gdi_error("Mengirim pekerjaan cetak")
+        doc_started = False
+    except Exception:
+        if doc_started:
+            gdi32.AbortDoc(hdc)
+        raise
+    finally:
+        gdi32.DeleteDC(hdc)
+        pdf.close()
