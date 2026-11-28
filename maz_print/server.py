@@ -70,14 +70,33 @@ class GatewayState:
         self.log(f"Client {client_name[:64]} ({ip}) berhasil dipasangkan.")
         return True, "Perangkat berhasil dipasangkan."
 
-    def enqueue(self, name: str, ip: str, pdf: bytes, source: str) -> PrintJob:
-        job = self.print_queue.enqueue(name, self.paired_clients.get(ip, ip), pdf, source)
+    def enqueue(
+        self,
+        name: str,
+        ip: str,
+        pdf: bytes,
+        source: str,
+        orientation_requested: int | None = None,
+    ) -> PrintJob:
+        job = self.print_queue.enqueue(
+            name,
+            self.paired_clients.get(ip, ip),
+            pdf,
+            source,
+            orientation_requested,
+        )
         self.log(f"Pekerjaan #{job.job_id} diterima dari {job.client}: {job.name}.")
         return job
 
-    def create_ipp_job(self, name: str, ip: str) -> PrintJob:
+    def create_ipp_job(
+        self, name: str, ip: str, orientation_requested: int | None = None
+    ) -> PrintJob:
         with self._lock:
-            job = self.print_queue.reserve(name, self.paired_clients.get(ip, ip))
+            job = self.print_queue.reserve(
+                name,
+                self.paired_clients.get(ip, ip),
+                orientation_requested=orientation_requested,
+            )
             self._pending_jobs[job.job_id] = job
         self.log(f"Pekerjaan IPP #{job.job_id} dibuat oleh {job.client}: {job.name}.")
         return job
@@ -341,7 +360,13 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     f"Dokumen {document_format} tidak didukung. Pilih PDF atau kirim PDF dari Maz-Print Client."
                 )
             job_name = request.text("job-name", "Cetak dari Windows")
-            job = self.state.enqueue(job_name, self.client_ip, request.document, "Windows IPP")
+            job = self.state.enqueue(
+                job_name,
+                self.client_ip,
+                request.document,
+                "Windows IPP",
+                _orientation_requested(request),
+            )
             response = ipp.IPPResponse(request)
             response.group(ipp.GROUP_JOB)
             response.integer("job-id", job.job_id)
@@ -358,7 +383,11 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     f"Format {document_format} tidak didukung; hanya PDF yang dapat dicetak."
                 )
             job_name = request.text("job-name", "Cetak dari Windows")
-            job = self.state.create_ipp_job(job_name, self.client_ip)
+            job = self.state.create_ipp_job(
+                job_name,
+                self.client_ip,
+                _orientation_requested(request),
+            )
             response = ipp.IPPResponse(request)
             response.group(ipp.GROUP_JOB)
             response.integer("job-id", job.job_id)
@@ -428,6 +457,15 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
 def _is_pdf(document: bytes) -> bool:
     return document.startswith(b"%PDF-")
+
+
+def _orientation_requested(request: ipp.IPPRequest) -> int | None:
+    if not request.values("orientation-requested"):
+        return None
+    orientation = request.integer("orientation-requested", -1)
+    if orientation not in (3, 4):
+        raise ValueError("Orientasi cetak IPP tidak valid.")
+    return orientation
 
 
 def _ipp_state(status: str) -> int:

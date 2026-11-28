@@ -6,6 +6,7 @@ import queue
 import threading
 import time
 import uuid
+from ctypes import wintypes
 from dataclasses import dataclass, field
 
 import pymupdf as fitz
@@ -14,6 +15,10 @@ import win32print
 from .protocol import MAX_DOCUMENT_BYTES
 
 MAX_PAGES = 300
+DM_OUT_BUFFER = 0x00000002
+DM_ORIENTATION = 0x00000001
+DMORIENT_PORTRAIT = 1
+DMORIENT_LANDSCAPE = 2
 
 
 @dataclass
@@ -26,6 +31,7 @@ class PrintJob:
     status: str = "Menunggu"
     created_at: float = field(default_factory=time.time)
     error: str = ""
+    orientation_requested: int | None = None
 
 
 class PrintQueue:
@@ -38,20 +44,41 @@ class PrintQueue:
         self._worker = threading.Thread(target=self._work, daemon=True)
         self._worker.start()
 
-    def enqueue(self, name: str, client: str, document: bytes, source: str = "PDF") -> PrintJob:
+    def enqueue(
+        self,
+        name: str,
+        client: str,
+        document: bytes,
+        source: str = "PDF",
+        orientation_requested: int | None = None,
+    ) -> PrintJob:
         if not document.startswith(b"%PDF-"):
             raise ValueError("Server hanya menerima dokumen PDF.")
         if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
             raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
-        job = self.reserve(name, client, source)
+        job = self.reserve(name, client, source, orientation_requested)
         self.submit_reserved(job, document)
         return job
 
-    def reserve(self, name: str, client: str, source: str = "Windows IPP") -> PrintJob:
+    def reserve(
+        self,
+        name: str,
+        client: str,
+        source: str = "Windows IPP",
+        orientation_requested: int | None = None,
+    ) -> PrintJob:
         with self._lock:
             if sum(job.status in ("Menunggu", "Mencetak", "Menunggu dokumen") for job in self.jobs) >= 20:
                 raise RuntimeError("Antrean penuh. Tunggu hingga ada pekerjaan selesai.")
-            job = PrintJob(self._next_id, name[:200] or "Cetak dari Windows", client[:64], b"", source, "Menunggu dokumen")
+            job = PrintJob(
+                self._next_id,
+                name[:200] or "Cetak dari Windows",
+                client[:64],
+                b"",
+                source,
+                "Menunggu dokumen",
+                orientation_requested=orientation_requested,
+            )
             self._next_id += 1
             self.jobs.insert(0, job)
             del self.jobs[100:]
@@ -115,7 +142,12 @@ class PrintQueue:
                     continue
                 job.status = "Mencetak"
             try:
-                print_pdf(job.pdf, self.printer_name, job.name)
+                print_pdf(
+                    job.pdf,
+                    self.printer_name,
+                    job.name,
+                    job.orientation_requested,
+                )
                 with self._lock:
                     job.status = "Selesai"
                     job.pdf = b""
@@ -143,6 +175,18 @@ class DOCINFOW(ctypes.Structure):
     ]
 
 
+class DEVMODEWOrientation(ctypes.Structure):
+    _fields_ = [
+        ("device_name", wintypes.WCHAR * 32),
+        ("spec_version", wintypes.WORD),
+        ("driver_version", wintypes.WORD),
+        ("size", wintypes.WORD),
+        ("driver_extra", wintypes.WORD),
+        ("fields", wintypes.DWORD),
+        ("orientation", ctypes.c_short),
+    ]
+
+
 class BITMAPINFOHEADER(ctypes.Structure):
     _fields_ = [
         ("biSize", ctypes.c_uint32),
@@ -166,6 +210,78 @@ class BITMAPINFO(ctypes.Structure):
 def _gdi_error(action: str) -> OSError:
     error = ctypes.get_last_error()
     return OSError(error, f"{action} gagal (kode Windows {error}).")
+
+
+def _printer_devmode(printer_name: str, landscape: bool) -> ctypes.Array:
+    winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
+    winspool.OpenPrinterW.argtypes = [
+        wintypes.LPCWSTR,
+        ctypes.POINTER(wintypes.HANDLE),
+        ctypes.c_void_p,
+    ]
+    winspool.OpenPrinterW.restype = wintypes.BOOL
+    winspool.ClosePrinter.argtypes = [wintypes.HANDLE]
+    winspool.ClosePrinter.restype = wintypes.BOOL
+    winspool.DocumentPropertiesW.argtypes = [
+        wintypes.HWND,
+        wintypes.HANDLE,
+        wintypes.LPWSTR,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    winspool.DocumentPropertiesW.restype = wintypes.LONG
+
+    printer_handle = wintypes.HANDLE()
+    if not winspool.OpenPrinterW(printer_name, ctypes.byref(printer_handle), None):
+        raise _gdi_error("Membuka konfigurasi printer")
+    try:
+        buffer_size = winspool.DocumentPropertiesW(
+            None, printer_handle, printer_name, None, None, 0
+        )
+        if buffer_size < ctypes.sizeof(DEVMODEWOrientation):
+            raise RuntimeError(
+                f"Driver printer tidak memberikan konfigurasi DEVMODE yang valid ({buffer_size} byte)."
+            )
+        devmode_buffer = ctypes.create_string_buffer(buffer_size)
+        result = winspool.DocumentPropertiesW(
+            None,
+            printer_handle,
+            printer_name,
+            ctypes.cast(devmode_buffer, ctypes.c_void_p),
+            None,
+            DM_OUT_BUFFER,
+        )
+        if result != 1:
+            raise RuntimeError(
+                f"Driver printer gagal membaca konfigurasi cetak (DocumentProperties: {result})."
+            )
+        _apply_devmode_orientation(devmode_buffer, landscape)
+        return devmode_buffer
+    finally:
+        winspool.ClosePrinter(printer_handle)
+
+
+def _apply_devmode_orientation(devmode_buffer: ctypes.Array, landscape: bool) -> None:
+    if ctypes.sizeof(devmode_buffer) < ctypes.sizeof(DEVMODEWOrientation):
+        raise ValueError("Buffer DEVMODE terlalu kecil untuk mengatur orientasi.")
+    devmode = ctypes.cast(
+        devmode_buffer, ctypes.POINTER(DEVMODEWOrientation)
+    ).contents
+    devmode.fields |= DM_ORIENTATION
+    devmode.orientation = DMORIENT_LANDSCAPE if landscape else DMORIENT_PORTRAIT
+
+
+def _landscape_for_page(
+    page_width: float,
+    page_height: float,
+    orientation_requested: int | None,
+) -> bool:
+    if orientation_requested == 3:
+        return False
+    if orientation_requested == 4:
+        return True
+    return page_width > page_height
 
 
 def _render_page_to_dc(hdc: int, page: fitz.Page) -> None:
@@ -227,7 +343,12 @@ def _render_page_to_dc(hdc: int, page: fitz.Page) -> None:
         raise _gdi_error("Mengirim halaman ke driver printer")
 
 
-def print_pdf(document: bytes, printer_name: str, job_name: str) -> None:
+def print_pdf(
+    document: bytes,
+    printer_name: str,
+    job_name: str,
+    orientation_requested: int | None = None,
+) -> None:
     if os.name != "nt":
         raise RuntimeError("Pencetakan hanya didukung pada Windows.")
     if printer_name not in installed_printers():
@@ -240,6 +361,16 @@ def print_pdf(document: bytes, printer_name: str, job_name: str) -> None:
         pdf.close()
         raise ValueError(f"PDF harus berisi 1 hingga {MAX_PAGES} halaman.")
 
+    first_page = pdf[0].rect
+    landscape = _landscape_for_page(
+        first_page.width, first_page.height, orientation_requested
+    )
+
+    try:
+        devmode_buffer = _printer_devmode(printer_name, landscape)
+    except (OSError, RuntimeError, ValueError):
+        pdf.close()
+        raise
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
     gdi32.CreateDCW.argtypes = [
         ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_void_p
@@ -257,7 +388,9 @@ def print_pdf(document: bytes, printer_name: str, job_name: str) -> None:
     gdi32.AbortDoc.restype = ctypes.c_int
     gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
     gdi32.DeleteDC.restype = ctypes.c_bool
-    hdc = gdi32.CreateDCW("WINSPOOL", printer_name, None, None)
+    hdc = gdi32.CreateDCW(
+        None, printer_name, None, ctypes.cast(devmode_buffer, ctypes.c_void_p)
+    )
     if not hdc:
         pdf.close()
         raise _gdi_error("Membuka printer")

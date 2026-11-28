@@ -177,6 +177,8 @@ def printer_attributes(
     response.attribute("compression-supported", TAG_KEYWORD, b"none")
     response.attribute("media-supported", TAG_KEYWORD, b"iso_a4_210x297mm")
     response.attribute("media-supported", TAG_KEYWORD, b"na_letter_8.5x11in")
+    for orientation in (3, 4):
+        response.integer("orientation-requested-supported", orientation, TAG_ENUM)
     response.attribute("sides-supported", TAG_KEYWORD, b"one-sided")
     response.attribute("operations-supported", TAG_ENUM, struct.pack(">i", OP_PRINT_JOB))
     response.attribute("operations-supported", TAG_ENUM, struct.pack(">i", OP_GET_PRINTER_ATTRIBUTES))

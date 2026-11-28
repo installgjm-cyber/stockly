@@ -57,6 +57,7 @@ Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reserv
 
 - Server dan client: Windows 10/11, pada jaringan lokal privat. Pemasangan otomatis printer IPP tersedia pada versi Windows yang menyediakan parameter `Add-Printer -IppURL`; pada Windows 10, pemasangan URL lewat UI harus dikonfirmasi di perangkat target.
 - Server menggunakan antrean/driver printer Epson yang telah terpasang secara lokal untuk mencetak hasil PDF.
+- Orientasi portrait/landscape mengikuti atribut IPP dari client; jika tidak dikirim, orientasi disimpulkan dari ukuran halaman PDF. Properti printer selain orientasi menggunakan default driver pada laptop server. Atur ukuran kertas dan properti default printer Epson di laptop server.
 - Mulai otomatis memakai registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` untuk akun Windows saat ini; executable disalin ke `%LOCALAPPDATA%\Programs\Maz-Print`. Menonaktifkan opsi startup menghentikan peluncuran otomatis, sedangkan memilih **Keluar** dari tray menghentikan sesi saat ini.
 - Versi Maz-Print memindahkan konfigurasi lama CetakKu secara otomatis dan memperbarui entri mulai otomatis saat aplikasi baru dijalankan. Client dapat memasang antrean baru bernama **Maz-Print - Epson L3210**; antrean CetakKu lama dibersihkan setelah antrean baru berhasil tersedia.
 - Jalur aplikasi client menerima PDF berukuran sampai 50 MB dan maksimal 300 halaman.
