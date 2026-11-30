@@ -28,7 +28,7 @@ from .startup import (
     is_autostart_enabled,
     migrate_legacy_autostart,
 )
-from .tray import create_tray
+from .tray import app_asset_path, create_tray
 
 APP_TITLE = "Maz-Print Client"
 APP_ID = "MazPrintClient"
@@ -162,6 +162,7 @@ class ClientApp:
     def __init__(self, root: tk.Tk, background: bool = False):
         self.root = root
         self.root.title(APP_TITLE)
+        self.root.iconbitmap(str(app_asset_path("Logo.ico")))
         self.root.geometry("680x535")
         self.root.minsize(580, 475)
         self.root.configure(bg="#f4f6fb")

@@ -1,20 +1,21 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
+import sys
 
 import pystray
-from PIL import Image, ImageDraw
+from PIL import Image
+
+
+def app_asset_path(filename: str) -> Path:
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return root / filename
 
 
 def _icon_image() -> Image.Image:
-    image = Image.new("RGBA", (64, 64), (103, 88, 232, 255))
-    draw = ImageDraw.Draw(image)
-    white = (255, 255, 255, 255)
-    draw.rounded_rectangle((12, 21, 52, 45), radius=6, outline=white, width=4)
-    draw.rectangle((20, 12, 44, 22), fill=(103, 88, 232, 255), outline=white, width=4)
-    draw.rounded_rectangle((21, 37, 43, 55), radius=2, outline=white, width=3)
-    draw.ellipse((43, 27, 47, 31), fill=white)
-    return image
+    with Image.open(app_asset_path("Logo.png")) as image:
+        return image.convert("RGBA")
 
 
 def create_tray(

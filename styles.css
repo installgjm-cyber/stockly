@@ -299,6 +299,8 @@ td strong { color: #3e4a5c; font-size: 9px; font-weight: 600; }
 .download-page { min-height: 100vh; background: #f5f7fb; }
 .download-shell { width: min(100% - 40px, 960px); margin: 0 auto; padding: 28px 0 24px; }
 .download-brand { display: inline-flex; align-items: center; gap: 11px; }
+.download-brand-icon { display: block; width: 52px; line-height: 0; }
+.download-brand-icon img { display: block; width: 100%; height: auto; }
 .download-hero { padding: 62px 0 0; text-align: center; }
 .download-eyebrow { color: #7165df; font-size: 9px; font-weight: 700; letter-spacing: 1.4px; }
 .download-hero h1 { margin: 10px 0 8px; font-size: clamp(26px,4vw,36px); letter-spacing: -1px; }

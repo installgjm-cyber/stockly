@@ -5,6 +5,7 @@ if (-not $IsWindows -and $env:OS -ne "Windows_NT") {
 }
 
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name Maz-Print-Server `
+    --icon=Logo.ico --add-data "Logo.ico;." --add-data "Logo.png;." `
     --collect-all pymupdf --collect-all pystray --collect-all PIL `
     --hidden-import win32timezone --hidden-import win32print server_main.py
 if ($LASTEXITCODE -ne 0) {
@@ -12,6 +13,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name Maz-Print-Client `
+    --icon=Logo.ico --add-data "Logo.ico;." --add-data "Logo.png;." `
     --collect-all pymupdf --collect-all pystray --collect-all PIL `
     --hidden-import pythoncom --hidden-import pywintypes --hidden-import win32timezone `
     client_main.py

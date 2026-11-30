@@ -72,6 +72,7 @@ Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reserv
 
 - `maz_print\host_app.py`: UI dan konfigurasi laptop server.
 - `maz_print\client_app.py`, `maz_print\documents.py`: pairing, konversi dokumen lokal, pengiriman, dan pemasangan antrean IPP Windows.
+- `Logo.svg`, `Logo.png`, dan `Logo.ico`: logo website, ikon tray, jendela, dan executable Maz-Print.
 - `maz_print\server.py`, `maz_print\ipp.py`: gateway HTTP/IPP, pairing, serta antrean.
 - `maz_print\printing.py`: render PDF dan kirim halaman ke driver printer Windows lokal.
 - `tests\`: pengujian parser IPP, pairing, dan penerimaan pekerjaan.
