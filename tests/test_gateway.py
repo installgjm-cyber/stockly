@@ -126,10 +126,11 @@ class GatewayTests(unittest.TestCase):
                     state.print_queue._queue.join()
 
                 self.assertEqual(
-                    print_document.call_args_list[0].args[-1],
+                    print_document.call_args_list[0].args[-2],
                     (5.0, 8.0, 5.0, 8.0),
                 )
-                self.assertIsNone(print_document.call_args_list[1].args[-1])
+                self.assertIsNone(print_document.call_args_list[1].args[-2])
+                self.assertEqual(print_document.call_args_list[1].args[-1], "none")
             finally:
                 connection.close()
                 server.shutdown()
@@ -208,6 +209,7 @@ class GatewayTests(unittest.TestCase):
                         (ipp.TAG_NAME, "job-name", b"test.pdf"),
                         (ipp.TAG_ENUM, "orientation-requested", struct.pack(">i", 4)),
                         (ipp.TAG_KEYWORD, "print-color-mode", b"color"),
+                        (ipp.TAG_KEYWORD, "print-scaling", b"fit"),
                     ],
                     PDF,
                 )
@@ -223,7 +225,7 @@ class GatewayTests(unittest.TestCase):
                 self.assertGreater(job_id, 0)
                 state.print_queue._queue.join()
                 print_document.assert_called_once_with(
-                    PDF, "Test printer", "test.pdf", 4, "color", None
+                    PDF, "Test printer", "test.pdf", 4, "color", None, "fit"
                 )
                 self.assertEqual(state.print_queue.get_job(job_id).status, "Selesai")
 
@@ -250,7 +252,7 @@ class GatewayTests(unittest.TestCase):
                 state.print_queue._queue.join()
                 self.assertEqual(
                     print_document.call_args_list[-1].args,
-                    (png, "Test printer", "test.png", None, None, None),
+                    (png, "Test printer", "test.png", None, None, None, "none"),
                 )
             finally:
                 connection.close()
@@ -412,6 +414,7 @@ class GatewayTests(unittest.TestCase):
                     3,
                     "monochrome",
                     (5.0, 8.0, 5.0, 8.0),
+                    "none",
                 )
                 self.assertEqual(state.print_queue.get_job(job_id).status, "Selesai")
             finally:

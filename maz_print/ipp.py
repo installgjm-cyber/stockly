@@ -42,6 +42,7 @@ DOCUMENT_FORMATS = (
     "image/png",
 )
 PRINT_COLOR_MODES = ("auto", "color", "monochrome")
+PRINT_SCALING_MODES = ("auto", "fit", "none")
 ATTRS_CHARSET = ("attributes-charset", TAG_CHARSET, "utf-8")
 ATTRS_LANGUAGE = ("attributes-natural-language", TAG_LANGUAGE, "en")
 
@@ -182,6 +183,9 @@ def printer_attributes(
     response.text("print-color-mode-default", TAG_KEYWORD, "color")
     for color_mode in PRINT_COLOR_MODES:
         response.text("print-color-mode-supported", TAG_KEYWORD, color_mode)
+    response.text("print-scaling-default", TAG_KEYWORD, "none")
+    for scaling_mode in PRINT_SCALING_MODES:
+        response.text("print-scaling-supported", TAG_KEYWORD, scaling_mode)
     response.boolean("multiple-document-jobs-supported", False)
     response.attribute("ipp-versions-supported", TAG_KEYWORD, b"1.1")
     response.attribute("ipp-versions-supported", TAG_KEYWORD, b"2.0")

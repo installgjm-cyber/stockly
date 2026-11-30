@@ -74,6 +74,14 @@ class IPPProtocolTests(unittest.TestCase):
             [value.decode("ascii") for value in attributes.values("print-color-mode-supported")],
             list(ipp.PRINT_COLOR_MODES),
         )
+        self.assertEqual(
+            attributes.text("print-scaling-default"),
+            "none",
+        )
+        self.assertEqual(
+            [value.decode("ascii") for value in attributes.values("print-scaling-supported")],
+            list(ipp.PRINT_SCALING_MODES),
+        )
 
 
 if __name__ == "__main__":

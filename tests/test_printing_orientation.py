@@ -81,6 +81,42 @@ class PrintingOrientationTests(unittest.TestCase):
 
         self.assertEqual(destination, (160, 20, 500, 1000))
 
+    def test_actual_size_is_not_shrunk_to_fit_printable_area(self):
+        destination = printing._destination_rect(
+            595,
+            842,
+            580,
+            820,
+            10,
+            15,
+            600,
+            850,
+            72,
+            72,
+            (0, 0, 0, 0),
+            "none",
+        )
+
+        self.assertEqual(destination, (10, 15, 595, 842))
+
+    def test_actual_size_centers_only_when_the_page_fits(self):
+        destination = printing._destination_rect(
+            612,
+            792,
+            800,
+            1100,
+            20,
+            30,
+            840,
+            1160,
+            72,
+            72,
+            None,
+            "none",
+        )
+
+        self.assertEqual(destination, (114, 184, 612, 792))
+
     def test_margins_larger_than_printable_area_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "lebih besar"):
             printing._destination_rect(

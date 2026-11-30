@@ -154,6 +154,7 @@ class GatewayState:
         orientation_requested: int | None = None,
         color_mode: str | None = None,
         custom_margins_mm: tuple[float, float, float, float] | None = None,
+        print_scaling: str | None = None,
     ) -> PrintJob:
         job = self.print_queue.enqueue(
             name,
@@ -163,6 +164,7 @@ class GatewayState:
             orientation_requested,
             color_mode,
             custom_margins_mm,
+            print_scaling,
         )
         self.log(f"Pekerjaan #{job.job_id} diterima dari {job.client}: {job.name}.")
         return job
@@ -174,6 +176,7 @@ class GatewayState:
         orientation_requested: int | None = None,
         color_mode: str | None = None,
         custom_margins_mm: tuple[float, float, float, float] | None = None,
+        print_scaling: str | None = None,
     ) -> PrintJob:
         with self._lock:
             job = self.print_queue.reserve(
@@ -182,6 +185,7 @@ class GatewayState:
                 orientation_requested=orientation_requested,
                 color_mode=color_mode,
                 custom_margins_mm=custom_margins_mm,
+                print_scaling=print_scaling,
             )
             self._pending_jobs[job.job_id] = job
         self.log(f"Pekerjaan IPP #{job.job_id} dibuat oleh {job.client}: {job.name}.")
@@ -503,6 +507,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 _orientation_requested(request),
                 _print_color_mode(request),
                 self.state.consume_next_print_margins(self.client_ip),
+                _print_scaling_requested(request),
             )
             response = ipp.IPPResponse(request)
             response.group(ipp.GROUP_JOB)
@@ -535,6 +540,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 _orientation_requested(request),
                 _print_color_mode(request),
                 self.state.consume_next_print_margins(self.client_ip),
+                _print_scaling_requested(request),
             )
             response = ipp.IPPResponse(request)
             response.group(ipp.GROUP_JOB)
@@ -622,6 +628,15 @@ def _print_color_mode(request: ipp.IPPRequest) -> str | None:
     if color_mode not in ipp.PRINT_COLOR_MODES:
         raise ValueError("Mode warna IPP tidak didukung.")
     return color_mode
+
+
+def _print_scaling_requested(request: ipp.IPPRequest) -> str:
+    if not request.values("print-scaling"):
+        return "none"
+    scaling_mode = request.text("print-scaling").lower()
+    if scaling_mode not in ipp.PRINT_SCALING_MODES:
+        raise ValueError("Mode skala cetak IPP tidak didukung.")
+    return "none" if scaling_mode == "auto" else scaling_mode
 
 
 def _ipp_state(status: str) -> int:

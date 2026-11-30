@@ -95,6 +95,7 @@ class PrintJob:
     orientation_requested: int | None = None
     color_mode: str | None = None
     custom_margins_mm: tuple[float, float, float, float] | None = None
+    print_scaling: str | None = None
 
 
 class PrintQueue:
@@ -116,6 +117,7 @@ class PrintQueue:
         orientation_requested: int | None = None,
         color_mode: str | None = None,
         custom_margins_mm: tuple[float, float, float, float] | None = None,
+        print_scaling: str | None = None,
     ) -> PrintJob:
         if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
             raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
@@ -123,7 +125,7 @@ class PrintQueue:
             raise ValueError("Dokumen tidak dapat dibaca oleh renderer Maz-Print.")
         job = self.reserve(
             name, client, source, orientation_requested, color_mode,
-            custom_margins_mm,
+            custom_margins_mm, print_scaling,
         )
         self.submit_reserved(job, document)
         return job
@@ -136,6 +138,7 @@ class PrintQueue:
         orientation_requested: int | None = None,
         color_mode: str | None = None,
         custom_margins_mm: tuple[float, float, float, float] | None = None,
+        print_scaling: str | None = None,
     ) -> PrintJob:
         with self._lock:
             if sum(job.status in ("Menunggu", "Mencetak", "Menunggu dokumen") for job in self.jobs) >= 20:
@@ -150,6 +153,7 @@ class PrintQueue:
                 orientation_requested=orientation_requested,
                 color_mode=color_mode,
                 custom_margins_mm=custom_margins_mm,
+                print_scaling=print_scaling,
             )
             self._next_id += 1
             self.jobs.insert(0, job)
@@ -221,6 +225,7 @@ class PrintQueue:
                     job.orientation_requested,
                     job.color_mode,
                     job.custom_margins_mm,
+                    job.print_scaling,
                 )
                 with self._lock:
                     job.status = "Selesai"
@@ -389,6 +394,7 @@ def _render_page_to_dc(
     hdc: int,
     page: fitz.Page,
     custom_margins_mm: tuple[float, float, float, float] | None = None,
+    print_scaling: str = "fit",
 ) -> None:
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
     gdi32.GetDeviceCaps.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -441,6 +447,7 @@ def _render_page_to_dc(
         dpi_x,
         dpi_y,
         custom_margins_mm,
+        print_scaling,
     )
     bmi = BITMAPINFO()
     bmi.bmiHeader = BITMAPINFOHEADER(
@@ -453,12 +460,43 @@ def _render_page_to_dc(
         ctypes.POINTER(BITMAPINFO), ctypes.c_uint, ctypes.c_uint,
     ]
     gdi32.StretchDIBits.restype = ctypes.c_int
-    result = gdi32.StretchDIBits(
-        hdc, destination_x, destination_y, destination_width, destination_height,
-        0, 0, source_width, source_height,
-        ctypes.cast((ctypes.c_ubyte * len(pixels)).from_buffer(pixels), ctypes.c_void_p),
-        ctypes.byref(bmi), 0, 0x00CC0020
-    )
+    saved_dc = 0
+    if custom_margins_mm is not None and print_scaling == "none":
+        bounds = _target_rect(
+            printable_width,
+            printable_height,
+            offset_x,
+            offset_y,
+            physical_width,
+            physical_height,
+            dpi_x,
+            dpi_y,
+            custom_margins_mm,
+        )
+        gdi32.SaveDC.argtypes = [ctypes.c_void_p]
+        gdi32.SaveDC.restype = ctypes.c_int
+        gdi32.IntersectClipRect.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int
+        ]
+        gdi32.IntersectClipRect.restype = ctypes.c_int
+        gdi32.RestoreDC.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        gdi32.RestoreDC.restype = ctypes.c_bool
+        saved_dc = gdi32.SaveDC(hdc)
+        if not saved_dc:
+            raise _gdi_error("Menyimpan area cetak")
+        if gdi32.IntersectClipRect(hdc, *bounds) == 0:
+            gdi32.RestoreDC(hdc, saved_dc)
+            raise _gdi_error("Mengatur margin cetak")
+    try:
+        result = gdi32.StretchDIBits(
+            hdc, destination_x, destination_y, destination_width, destination_height,
+            0, 0, source_width, source_height,
+            ctypes.cast((ctypes.c_ubyte * len(pixels)).from_buffer(pixels), ctypes.c_void_p),
+            ctypes.byref(bmi), 0, 0x00CC0020
+        )
+    finally:
+        if saved_dc and not gdi32.RestoreDC(hdc, saved_dc):
+            raise _gdi_error("Memulihkan area cetak")
     if result == 0 or result == -1:
         raise _gdi_error("Mengirim halaman ke driver printer")
 
@@ -466,6 +504,55 @@ def _render_page_to_dc(
 def _destination_rect(
     page_width: float,
     page_height: float,
+    printable_width: int,
+    printable_height: int,
+    offset_x: int,
+    offset_y: int,
+    physical_width: int,
+    physical_height: int,
+    dpi_x: int,
+    dpi_y: int,
+    custom_margins_mm: tuple[float, float, float, float] | None,
+    print_scaling: str = "fit",
+) -> tuple[int, int, int, int]:
+    left, top, right, bottom = _target_rect(
+        printable_width,
+        printable_height,
+        offset_x,
+        offset_y,
+        physical_width,
+        physical_height,
+        dpi_x,
+        dpi_y,
+        custom_margins_mm,
+    )
+    target_width = right - left
+    target_height = bottom - top
+    if print_scaling == "none":
+        destination_width = max(1, round(page_width * dpi_x / 72))
+        destination_height = max(1, round(page_height * dpi_y / 72))
+        destination_x = left + max(0, (target_width - destination_width) // 2)
+        destination_y = top + max(0, (target_height - destination_height) // 2)
+        return (
+            destination_x,
+            destination_y,
+            destination_width,
+            destination_height,
+        )
+    fit_scale = min(target_width / page_width, target_height / page_height)
+    destination_width = max(1, int(page_width * fit_scale))
+    destination_height = max(1, int(page_height * fit_scale))
+    destination_x = left + max(0, (target_width - destination_width) // 2)
+    destination_y = top + max(0, (target_height - destination_height) // 2)
+    return (
+        destination_x,
+        destination_y,
+        destination_width,
+        destination_height,
+    )
+
+
+def _target_rect(
     printable_width: int,
     printable_height: int,
     offset_x: int,
@@ -492,23 +579,9 @@ def _destination_rect(
         bottom = min(
             bottom, physical_height - round(margin_bottom * dpi_y / 25.4)
         )
-    target_width = right - left
-    target_height = bottom - top
-    if target_width <= 0 or target_height <= 0:
-        raise ValueError(
-            "Margin yang dipilih lebih besar dari area cetak kertas."
-        )
-    fit_scale = min(target_width / page_width, target_height / page_height)
-    destination_width = max(1, int(page_width * fit_scale))
-    destination_height = max(1, int(page_height * fit_scale))
-    destination_x = left + max(0, (target_width - destination_width) // 2)
-    destination_y = top + max(0, (target_height - destination_height) // 2)
-    return (
-        destination_x,
-        destination_y,
-        destination_width,
-        destination_height,
-    )
+    if right <= left or bottom <= top:
+        raise ValueError("Margin yang dipilih lebih besar dari area cetak kertas.")
+    return left, top, right, bottom
 
 
 def print_document(
@@ -518,6 +591,7 @@ def print_document(
     orientation_requested: int | None = None,
     color_mode: str | None = None,
     custom_margins_mm: tuple[float, float, float, float] | None = None,
+    print_scaling: str | None = None,
 ) -> None:
     if os.name != "nt":
         raise RuntimeError("Pencetakan hanya didukung pada Windows.")
@@ -579,7 +653,12 @@ def print_document(
         for page in document_file:
             if gdi32.StartPage(hdc) <= 0:
                 raise _gdi_error("Memulai halaman cetak")
-            _render_page_to_dc(hdc, page, custom_margins_mm)
+            _render_page_to_dc(
+                hdc,
+                page,
+                custom_margins_mm,
+                print_scaling or "fit",
+            )
             if gdi32.EndPage(hdc) <= 0:
                 raise _gdi_error("Mengakhiri halaman cetak")
         if gdi32.EndDoc(hdc) <= 0:

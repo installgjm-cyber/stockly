@@ -305,7 +305,7 @@ class ClientApp:
         ).grid(row=0, column=0, columnspan=4, sticky="w")
         ttk.Label(
             margins,
-            text="Nilai 0–100 mm diukur dari tepi kertas. Berlaku untuk job IPP berikutnya dari laptop ini (5 menit) dan mengikuti ukuran kertas aktif di Server. Area minimum printer tetap berlaku.",
+            text="Nilai 0–100 mm diukur dari tepi kertas. Berlaku untuk job IPP berikutnya dari laptop ini (5 menit) dan mengikuti ukuran kertas aktif di Server. Ukuran dokumen dicetak 100%; margin atau batas printer dapat memotong tepi halaman.",
             style="Muted.TLabel",
             wraplength=560,
         ).grid(row=1, column=0, columnspan=4, sticky="w", pady=(5, 12))
