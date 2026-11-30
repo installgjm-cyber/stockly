@@ -19,8 +19,11 @@ from .protocol import MAX_DOCUMENT_BYTES
 MAX_PAGES = 300
 DM_OUT_BUFFER = 0x00000002
 DM_ORIENTATION = 0x00000001
+DM_COLOR = 0x00000800
 DMORIENT_PORTRAIT = 1
 DMORIENT_LANDSCAPE = 2
+DMCOLOR_MONOCHROME = 1
+DMCOLOR_COLOR = 2
 
 
 def document_filetype(document: bytes) -> str | None:
@@ -90,6 +93,7 @@ class PrintJob:
     created_at: float = field(default_factory=time.time)
     error: str = ""
     orientation_requested: int | None = None
+    color_mode: str | None = None
 
 
 class PrintQueue:
@@ -109,12 +113,15 @@ class PrintQueue:
         document: bytes,
         source: str = "PDF",
         orientation_requested: int | None = None,
+        color_mode: str | None = None,
     ) -> PrintJob:
         if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
             raise ValueError("Ukuran dokumen harus antara 1 byte dan 50 MB.")
         if not document_filetype(document):
             raise ValueError("Dokumen tidak dapat dibaca oleh renderer Maz-Print.")
-        job = self.reserve(name, client, source, orientation_requested)
+        job = self.reserve(
+            name, client, source, orientation_requested, color_mode
+        )
         self.submit_reserved(job, document)
         return job
 
@@ -124,6 +131,7 @@ class PrintQueue:
         client: str,
         source: str = "Windows IPP",
         orientation_requested: int | None = None,
+        color_mode: str | None = None,
     ) -> PrintJob:
         with self._lock:
             if sum(job.status in ("Menunggu", "Mencetak", "Menunggu dokumen") for job in self.jobs) >= 20:
@@ -136,6 +144,7 @@ class PrintQueue:
                 source,
                 "Menunggu dokumen",
                 orientation_requested=orientation_requested,
+                color_mode=color_mode,
             )
             self._next_id += 1
             self.jobs.insert(0, job)
@@ -205,6 +214,7 @@ class PrintQueue:
                     self.printer_name,
                     job.name,
                     job.orientation_requested,
+                    job.color_mode,
                 )
                 with self._lock:
                     job.status = "Selesai"
@@ -233,7 +243,7 @@ class DOCINFOW(ctypes.Structure):
     ]
 
 
-class DEVMODEWOrientation(ctypes.Structure):
+class DEVMODEWPrintSettings(ctypes.Structure):
     _fields_ = [
         ("device_name", wintypes.WCHAR * 32),
         ("spec_version", wintypes.WORD),
@@ -242,6 +252,14 @@ class DEVMODEWOrientation(ctypes.Structure):
         ("driver_extra", wintypes.WORD),
         ("fields", wintypes.DWORD),
         ("orientation", ctypes.c_short),
+        ("paper_size", ctypes.c_short),
+        ("paper_length", ctypes.c_short),
+        ("paper_width", ctypes.c_short),
+        ("scale", ctypes.c_short),
+        ("copies", ctypes.c_short),
+        ("default_source", ctypes.c_short),
+        ("print_quality", ctypes.c_short),
+        ("color", ctypes.c_short),
     ]
 
 
@@ -270,7 +288,9 @@ def _gdi_error(action: str) -> OSError:
     return OSError(error, f"{action} gagal (kode Windows {error}).")
 
 
-def _printer_devmode(printer_name: str, landscape: bool) -> ctypes.Array:
+def _printer_devmode(
+    printer_name: str, landscape: bool, color_mode: str | None
+) -> ctypes.Array:
     winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
     winspool.OpenPrinterW.argtypes = [
         wintypes.LPCWSTR,
@@ -297,7 +317,7 @@ def _printer_devmode(printer_name: str, landscape: bool) -> ctypes.Array:
         buffer_size = winspool.DocumentPropertiesW(
             None, printer_handle, printer_name, None, None, 0
         )
-        if buffer_size < ctypes.sizeof(DEVMODEWOrientation):
+        if buffer_size < ctypes.sizeof(DEVMODEWPrintSettings):
             raise RuntimeError(
                 f"Driver printer tidak memberikan konfigurasi DEVMODE yang valid ({buffer_size} byte)."
             )
@@ -315,19 +335,36 @@ def _printer_devmode(printer_name: str, landscape: bool) -> ctypes.Array:
                 f"Driver printer gagal membaca konfigurasi cetak (DocumentProperties: {result})."
             )
         _apply_devmode_orientation(devmode_buffer, landscape)
+        _apply_devmode_color(devmode_buffer, color_mode)
         return devmode_buffer
     finally:
         winspool.ClosePrinter(printer_handle)
 
 
 def _apply_devmode_orientation(devmode_buffer: ctypes.Array, landscape: bool) -> None:
-    if ctypes.sizeof(devmode_buffer) < ctypes.sizeof(DEVMODEWOrientation):
+    if ctypes.sizeof(devmode_buffer) < ctypes.sizeof(DEVMODEWPrintSettings):
         raise ValueError("Buffer DEVMODE terlalu kecil untuk mengatur orientasi.")
     devmode = ctypes.cast(
-        devmode_buffer, ctypes.POINTER(DEVMODEWOrientation)
+        devmode_buffer, ctypes.POINTER(DEVMODEWPrintSettings)
     ).contents
     devmode.fields |= DM_ORIENTATION
     devmode.orientation = DMORIENT_LANDSCAPE if landscape else DMORIENT_PORTRAIT
+
+
+def _apply_devmode_color(
+    devmode_buffer: ctypes.Array, color_mode: str | None
+) -> None:
+    if color_mode not in ("color", "monochrome"):
+        return
+    if ctypes.sizeof(devmode_buffer) < ctypes.sizeof(DEVMODEWPrintSettings):
+        raise ValueError("Buffer DEVMODE terlalu kecil untuk mengatur warna.")
+    devmode = ctypes.cast(
+        devmode_buffer, ctypes.POINTER(DEVMODEWPrintSettings)
+    ).contents
+    devmode.fields |= DM_COLOR
+    devmode.color = (
+        DMCOLOR_COLOR if color_mode == "color" else DMCOLOR_MONOCHROME
+    )
 
 
 def _landscape_for_page(
@@ -406,6 +443,7 @@ def print_document(
     printer_name: str,
     job_name: str,
     orientation_requested: int | None = None,
+    color_mode: str | None = None,
 ) -> None:
     if os.name != "nt":
         raise RuntimeError("Pencetakan hanya didukung pada Windows.")
@@ -431,7 +469,7 @@ def print_document(
     )
 
     try:
-        devmode_buffer = _printer_devmode(printer_name, landscape)
+        devmode_buffer = _printer_devmode(printer_name, landscape, color_mode)
     except (OSError, RuntimeError, ValueError):
         document_file.close()
         raise

@@ -112,6 +112,7 @@ class GatewayTests(unittest.TestCase):
                         (ipp.TAG_MIME, "document-format", b"application/pdf"),
                         (ipp.TAG_NAME, "job-name", b"test.pdf"),
                         (ipp.TAG_ENUM, "orientation-requested", struct.pack(">i", 4)),
+                        (ipp.TAG_KEYWORD, "print-color-mode", b"color"),
                     ],
                     PDF,
                 )
@@ -126,7 +127,9 @@ class GatewayTests(unittest.TestCase):
                 job_id = result.integer("job-id")
                 self.assertGreater(job_id, 0)
                 state.print_queue._queue.join()
-                print_document.assert_called_once_with(PDF, "Test printer", "test.pdf", 4)
+                print_document.assert_called_once_with(
+                    PDF, "Test printer", "test.pdf", 4, "color"
+                )
                 self.assertEqual(state.print_queue.get_job(job_id).status, "Selesai")
 
                 image = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 8, 8), False)
@@ -152,7 +155,7 @@ class GatewayTests(unittest.TestCase):
                 state.print_queue._queue.join()
                 self.assertEqual(
                     print_document.call_args_list[-1].args,
-                    (png, "Test printer", "test.png", None),
+                    (png, "Test printer", "test.png", None, None),
                 )
             finally:
                 connection.close()
@@ -256,6 +259,7 @@ class GatewayTests(unittest.TestCase):
                         (ipp.TAG_LANGUAGE, "attributes-natural-language", b"en"),
                         (ipp.TAG_NAME, "job-name", b"Windows document"),
                         (ipp.TAG_ENUM, "orientation-requested", struct.pack(">i", 3)),
+                        (ipp.TAG_KEYWORD, "print-color-mode", b"monochrome"),
                     ],
                 )
                 connection.request(
@@ -303,7 +307,9 @@ class GatewayTests(unittest.TestCase):
                 send_response = ipp.parse_request(response_body)
                 self.assertEqual(send_response.operation, ipp.STATUS_OK)
                 state.print_queue._queue.join()
-                print_document.assert_called_once_with(PDF, "Test printer", "Windows document", 3)
+                print_document.assert_called_once_with(
+                    PDF, "Test printer", "Windows document", 3, "monochrome"
+                )
                 self.assertEqual(state.print_queue.get_job(job_id).status, "Selesai")
             finally:
                 connection.close()

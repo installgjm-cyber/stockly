@@ -119,6 +119,7 @@ class GatewayState:
         pdf: bytes,
         source: str,
         orientation_requested: int | None = None,
+        color_mode: str | None = None,
     ) -> PrintJob:
         job = self.print_queue.enqueue(
             name,
@@ -126,18 +127,24 @@ class GatewayState:
             pdf,
             source,
             orientation_requested,
+            color_mode,
         )
         self.log(f"Pekerjaan #{job.job_id} diterima dari {job.client}: {job.name}.")
         return job
 
     def create_ipp_job(
-        self, name: str, ip: str, orientation_requested: int | None = None
+        self,
+        name: str,
+        ip: str,
+        orientation_requested: int | None = None,
+        color_mode: str | None = None,
     ) -> PrintJob:
         with self._lock:
             job = self.print_queue.reserve(
                 name,
                 self.paired_clients.get(ip, ip),
                 orientation_requested=orientation_requested,
+                color_mode=color_mode,
             )
             self._pending_jobs[job.job_id] = job
         self.log(f"Pekerjaan IPP #{job.job_id} dibuat oleh {job.client}: {job.name}.")
@@ -421,6 +428,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 request.document,
                 "Windows IPP",
                 _orientation_requested(request),
+                _print_color_mode(request),
             )
             response = ipp.IPPResponse(request)
             response.group(ipp.GROUP_JOB)
@@ -451,6 +459,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 job_name,
                 self.client_ip,
                 _orientation_requested(request),
+                _print_color_mode(request),
             )
             response = ipp.IPPResponse(request)
             response.group(ipp.GROUP_JOB)
@@ -529,6 +538,15 @@ def _orientation_requested(request: ipp.IPPRequest) -> int | None:
     if orientation not in (3, 4, 5, 6):
         raise ValueError("Orientasi cetak IPP tidak valid.")
     return orientation
+
+
+def _print_color_mode(request: ipp.IPPRequest) -> str | None:
+    if not request.values("print-color-mode"):
+        return None
+    color_mode = request.text("print-color-mode").lower()
+    if color_mode not in ipp.PRINT_COLOR_MODES:
+        raise ValueError("Mode warna IPP tidak didukung.")
+    return color_mode
 
 
 def _ipp_state(status: str) -> int:

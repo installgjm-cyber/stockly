@@ -61,11 +61,19 @@ class IPPProtocolTests(unittest.TestCase):
         )
         response = ipp.printer_attributes(request, "ipp://server:8765/ipp/print", 0, 3, "Ready")
 
+        attributes = ipp.parse_request(response)
         self.assertIn(b"application/pdf", response)
         self.assertIn(b"application/vnd.ms-xpsdocument", response)
         self.assertIn(b"application/oxps", response)
         self.assertIn(b"image/jpeg", response)
         self.assertNotIn(b"application/octet-stream", response)
+        self.assertEqual(
+            attributes.text("print-color-mode-default"), "color"
+        )
+        self.assertEqual(
+            [value.decode("ascii") for value in attributes.values("print-color-mode-supported")],
+            list(ipp.PRINT_COLOR_MODES),
+        )
 
 
 if __name__ == "__main__":

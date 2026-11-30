@@ -41,6 +41,7 @@ DOCUMENT_FORMATS = (
     "image/jpeg",
     "image/png",
 )
+PRINT_COLOR_MODES = ("auto", "color", "monochrome")
 ATTRS_CHARSET = ("attributes-charset", TAG_CHARSET, "utf-8")
 ATTRS_LANGUAGE = ("attributes-natural-language", TAG_LANGUAGE, "en")
 
@@ -178,6 +179,9 @@ def printer_attributes(
     response.text("printer-location", TAG_TEXT, "Maz-Print host")
     response.text("printer-device-id", TAG_TEXT, "MFG:Epson;MDL:L3210;CMD:PDF;")
     response.boolean("color-supported", True)
+    response.text("print-color-mode-default", TAG_KEYWORD, "color")
+    for color_mode in PRINT_COLOR_MODES:
+        response.text("print-color-mode-supported", TAG_KEYWORD, color_mode)
     response.boolean("multiple-document-jobs-supported", False)
     response.attribute("ipp-versions-supported", TAG_KEYWORD, b"1.1")
     response.attribute("ipp-versions-supported", TAG_KEYWORD, b"2.0")

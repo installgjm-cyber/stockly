@@ -17,10 +17,10 @@ class PrintingOrientationTests(unittest.TestCase):
 
     def test_devmode_orientation_preserves_other_printer_flags(self):
         buffer = ctypes.create_string_buffer(
-            ctypes.sizeof(printing.DEVMODEWOrientation)
+            ctypes.sizeof(printing.DEVMODEWPrintSettings)
         )
         devmode = ctypes.cast(
-            buffer, ctypes.POINTER(printing.DEVMODEWOrientation)
+            buffer, ctypes.POINTER(printing.DEVMODEWPrintSettings)
         ).contents
         devmode.fields = 0x40
 
@@ -28,6 +28,24 @@ class PrintingOrientationTests(unittest.TestCase):
 
         self.assertEqual(devmode.orientation, printing.DMORIENT_LANDSCAPE)
         self.assertEqual(devmode.fields, 0x40 | printing.DM_ORIENTATION)
+
+    def test_devmode_color_mode_sets_color_flag_and_value(self):
+        buffer = ctypes.create_string_buffer(
+            ctypes.sizeof(printing.DEVMODEWPrintSettings)
+        )
+        devmode = ctypes.cast(
+            buffer, ctypes.POINTER(printing.DEVMODEWPrintSettings)
+        ).contents
+
+        printing._apply_devmode_color(buffer, "color")
+
+        self.assertEqual(devmode.color, printing.DMCOLOR_COLOR)
+        self.assertEqual(devmode.fields, printing.DM_COLOR)
+
+        printing._apply_devmode_color(buffer, "monochrome")
+
+        self.assertEqual(devmode.color, printing.DMCOLOR_MONOCHROME)
+        self.assertEqual(devmode.fields, printing.DM_COLOR)
 
 
 if __name__ == "__main__":
