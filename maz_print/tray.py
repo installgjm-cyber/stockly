@@ -5,12 +5,18 @@ from pathlib import Path
 import sys
 
 import pystray
-from PIL import Image
+from PIL import Image, ImageTk
 
 
 def app_asset_path(filename: str) -> Path:
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
     return root / filename
+
+
+def app_logo_photo(master, size: int = 48) -> ImageTk.PhotoImage:
+    with Image.open(app_asset_path("Logo.png")) as image:
+        logo = image.resize((size, size), Image.Resampling.LANCZOS)
+    return ImageTk.PhotoImage(logo, master=master)
 
 
 def _icon_image() -> Image.Image:

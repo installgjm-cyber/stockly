@@ -28,7 +28,7 @@ from .startup import (
     is_autostart_enabled,
     migrate_legacy_autostart,
 )
-from .tray import app_asset_path, create_tray
+from .tray import app_asset_path, app_logo_photo, create_tray
 
 APP_TITLE = "Maz-Print Client"
 APP_ID = "MazPrintClient"
@@ -211,12 +211,18 @@ class ClientApp:
 
         outer = ttk.Frame(self.root, padding=22)
         outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="Maz-Print Client", style="Title.TLabel").pack(anchor="w")
+        header = ttk.Frame(outer)
+        header.pack(fill="x", pady=(0, 15))
+        self.logo_image = app_logo_photo(self.root, 52)
+        tk.Label(header, image=self.logo_image, bg="#f4f6fb").pack(side="left", padx=(0, 12))
+        heading = ttk.Frame(header)
+        heading.pack(side="left", fill="x", expand=True)
+        ttk.Label(heading, text="Maz-Print Client", style="Title.TLabel").pack(anchor="w")
         ttk.Label(
-            outer,
+            heading,
             text="Hubungkan laptop ini ke printer USB yang dibagikan oleh laptop server.",
             style="Muted.TLabel",
-        ).pack(anchor="w", pady=(5, 15))
+        ).pack(anchor="w", pady=(5, 0))
 
         pairing = ttk.Frame(outer, style="Card.TFrame", padding=16)
         pairing.pack(fill="x", pady=(0, 12))

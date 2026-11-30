@@ -19,7 +19,7 @@ from .startup import (
     is_autostart_enabled,
     migrate_legacy_autostart,
 )
-from .tray import app_asset_path, create_tray
+from .tray import app_asset_path, app_logo_photo, create_tray
 
 APP_TITLE = "Maz-Print Server"
 APP_ID = "MazPrintServer"
@@ -116,9 +116,13 @@ class HostApp:
         outer.pack(fill="both", expand=True)
         header = ttk.Frame(outer)
         header.pack(fill="x", pady=(0, 15))
-        ttk.Label(header, text="Maz-Print Server", style="Title.TLabel").pack(anchor="w")
+        self.logo_image = app_logo_photo(self.root, 52)
+        tk.Label(header, image=self.logo_image, bg="#f4f6fb").pack(side="left", padx=(0, 12))
+        heading = ttk.Frame(header)
+        heading.pack(side="left", fill="x", expand=True)
+        ttk.Label(heading, text="Maz-Print Server", style="Title.TLabel").pack(anchor="w")
         ttk.Label(
-            header,
+            heading,
             text="Hubungkan printer USB Epson L3210 dan terima pekerjaan dari laptop client.",
             style="Muted.TLabel",
         ).pack(anchor="w", pady=(5, 0))

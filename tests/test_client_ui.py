@@ -22,6 +22,12 @@ class ClientUITests(unittest.TestCase):
             root.update_idletasks()
 
             outer = root.winfo_children()[0]
+            header = outer.winfo_children()[0]
+            self.assertGreater(app.logo_image.width(), 0)
+            self.assertTrue(any(
+                isinstance(child, tk.Label) and child.cget("image")
+                for child in header.winfo_children()
+            ))
             notebook = next(
                 child
                 for child in outer.winfo_children()
