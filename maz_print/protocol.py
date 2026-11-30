@@ -73,6 +73,31 @@ def pair_with_host(address: HostAddress, code: str, client_name: str) -> None:
         raise GatewayError("Server tidak mengonfirmasi pairing.")
 
 
+def set_next_print_margins(
+    address: HostAddress,
+    margins_mm: tuple[float, float, float, float],
+) -> None:
+    payload = dict(zip(("left", "top", "right", "bottom"), margins_mm))
+    request = urllib.request.Request(
+        f"{address.base_url}/api/print-margins",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            result = json.loads(response.read(4096).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise GatewayError("Server mengembalikan respons margin yang tidak valid.") from error
+    except urllib.error.HTTPError as error:
+        message = error.read(2048).decode("utf-8", errors="replace")
+        raise GatewayError(message or f"Server menolak margin ({error.code}).") from error
+    except (urllib.error.URLError, TimeoutError) as error:
+        raise GatewayError(f"Tidak dapat mengatur margin cetak: {error}") from error
+    if not isinstance(result, dict) or not result.get("configured"):
+        raise GatewayError("Server tidak mengonfirmasi pengaturan margin.")
+
+
 def submit_pdf(address: HostAddress, name: str, document: bytes) -> str:
     if not 0 < len(document) <= MAX_DOCUMENT_BYTES:
         raise ValueError("Ukuran PDF harus antara 1 byte dan 50 MB.")

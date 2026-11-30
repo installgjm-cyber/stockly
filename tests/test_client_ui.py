@@ -38,6 +38,10 @@ class ClientUITests(unittest.TestCase):
             app.selected_document = tk.StringVar(root)
             app.printer_status = tk.StringVar(root)
             app.autostart_var = tk.BooleanVar(root)
+            app.margin_vars = {
+                field: tk.StringVar(root)
+                for field in ("left", "top", "right", "bottom")
+            }
             app._build_ui()
             root.update_idletasks()
 
@@ -64,6 +68,15 @@ class ClientUITests(unittest.TestCase):
                 isinstance(child, ttk.Button)
                 and child.cget("text") == "Pilih dokumen…"
                 for child in upload_tab.winfo_children()
+            ))
+            margin_tab = next(
+                tab for tab in tabs
+                if notebook.tab(tab, "text") == "Margin cetak"
+            )
+            self.assertTrue(any(
+                isinstance(child, ttk.Button)
+                and child.cget("text") == "Gunakan untuk cetakan berikutnya"
+                for child in notebook.nametowidget(margin_tab).winfo_children()
             ))
         finally:
             root.destroy()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import queue
 import secrets
 import socket
@@ -24,6 +25,9 @@ from .protocol import MAX_DOCUMENT_BYTES
 PAIR_LIMIT = 5
 PAIR_WINDOW_SECONDS = 60
 CLIENT_ONLINE_SECONDS = 20
+PENDING_MARGIN_TTL_SECONDS = 300
+MAX_CUSTOM_MARGIN_MM = 100
+CUSTOM_MARGIN_FIELDS = ("left", "top", "right", "bottom")
 
 
 def _unsupported_ipp_document_message(
@@ -53,6 +57,9 @@ class GatewayState:
         self._lock = threading.RLock()
         self._pair_attempts: dict[str, list[float]] = {}
         self._pending_jobs: dict[int, PrintJob] = {}
+        self._pending_print_margins: dict[
+            str, tuple[tuple[float, float, float, float], float]
+        ] = {}
         self._client_last_seen: dict[str, tuple[float, float]] = {}
 
     def log(self, message: str) -> None:
@@ -71,6 +78,32 @@ class GatewayState:
         with self._lock:
             if ip in self.paired_clients:
                 self._client_last_seen[ip] = (time.monotonic(), time.time())
+
+    def set_next_print_margins(
+        self,
+        ip: str,
+        margins_mm: tuple[float, float, float, float],
+    ) -> None:
+        with self._lock:
+            if ip not in self.paired_clients:
+                raise ValueError("Client belum dipasangkan dengan server.")
+            self._pending_print_margins[ip] = (
+                margins_mm,
+                time.monotonic() + PENDING_MARGIN_TTL_SECONDS,
+            )
+        self.log(
+            f"Margin cetak satu kali disiapkan untuk "
+            f"{self.paired_clients.get(ip, ip)}."
+        )
+
+    def consume_next_print_margins(
+        self, ip: str
+    ) -> tuple[float, float, float, float] | None:
+        with self._lock:
+            pending = self._pending_print_margins.pop(ip, None)
+            if not pending or pending[1] <= time.monotonic():
+                return None
+            return pending[0]
 
     def get_clients(self) -> list[dict[str, str | bool | float | None]]:
         now = time.monotonic()
@@ -120,6 +153,7 @@ class GatewayState:
         source: str,
         orientation_requested: int | None = None,
         color_mode: str | None = None,
+        custom_margins_mm: tuple[float, float, float, float] | None = None,
     ) -> PrintJob:
         job = self.print_queue.enqueue(
             name,
@@ -128,6 +162,7 @@ class GatewayState:
             source,
             orientation_requested,
             color_mode,
+            custom_margins_mm,
         )
         self.log(f"Pekerjaan #{job.job_id} diterima dari {job.client}: {job.name}.")
         return job
@@ -138,6 +173,7 @@ class GatewayState:
         ip: str,
         orientation_requested: int | None = None,
         color_mode: str | None = None,
+        custom_margins_mm: tuple[float, float, float, float] | None = None,
     ) -> PrintJob:
         with self._lock:
             job = self.print_queue.reserve(
@@ -145,6 +181,7 @@ class GatewayState:
                 self.paired_clients.get(ip, ip),
                 orientation_requested=orientation_requested,
                 color_mode=color_mode,
+                custom_margins_mm=custom_margins_mm,
             )
             self._pending_jobs[job.job_id] = job
         self.log(f"Pekerjaan IPP #{job.job_id} dibuat oleh {job.client}: {job.name}.")
@@ -322,6 +359,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if self.path == "/api/pair":
             return self._pair()
+        if self.path == "/api/print-margins":
+            return self._set_print_margins()
         if self.path == "/api/print":
             return self._upload_pdf()
         if self.path == "/ipp/print":
@@ -370,6 +409,40 @@ class GatewayHandler(BaseHTTPRequestHandler):
         except (ValueError, RuntimeError) as error:
             return self._send_json(400, {"error": str(error)})
         self._send_json(202, {"job_id": job.job_id, "status": job.status})
+
+    def _set_print_margins(self) -> None:
+        if not self.state.is_paired(self.client_ip):
+            return self._send_json(403, {"error": "Client belum dipasangkan dengan server."})
+        body = self._read_body(4096)
+        if body is None:
+            return
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return self._send_json(400, {"error": "Pengaturan margin tidak valid."})
+        if not isinstance(payload, dict):
+            return self._send_json(400, {"error": "Pengaturan margin tidak valid."})
+        margins = []
+        for field in CUSTOM_MARGIN_FIELDS:
+            value = payload.get(field)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return self._send_json(400, {"error": f"Margin {field} harus berupa angka dalam mm."})
+            margin = float(value)
+            if not math.isfinite(margin) or not 0 <= margin <= MAX_CUSTOM_MARGIN_MM:
+                return self._send_json(
+                    400,
+                    {"error": f"Margin {field} harus antara 0 dan {MAX_CUSTOM_MARGIN_MM} mm."},
+                )
+            margins.append(margin)
+        self.state.record_client_activity(self.client_ip)
+        self.state.set_next_print_margins(
+            self.client_ip,
+            (margins[0], margins[1], margins[2], margins[3]),
+        )
+        self._send_json(
+            200,
+            {"configured": True, "expires_in_seconds": PENDING_MARGIN_TTL_SECONDS},
+        )
 
     def _ipp_request(self) -> None:
         if not self.state.is_paired(self.client_ip):
@@ -429,6 +502,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 "Windows IPP",
                 _orientation_requested(request),
                 _print_color_mode(request),
+                self.state.consume_next_print_margins(self.client_ip),
             )
             response = ipp.IPPResponse(request)
             response.group(ipp.GROUP_JOB)
@@ -460,6 +534,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 self.client_ip,
                 _orientation_requested(request),
                 _print_color_mode(request),
+                self.state.consume_next_print_margins(self.client_ip),
             )
             response = ipp.IPPResponse(request)
             response.group(ipp.GROUP_JOB)

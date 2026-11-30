@@ -47,6 +47,56 @@ class PrintingOrientationTests(unittest.TestCase):
         self.assertEqual(devmode.color, printing.DMCOLOR_MONOCHROME)
         self.assertEqual(devmode.fields, printing.DM_COLOR)
 
+    def test_custom_margins_shrink_and_position_page_inside_paper_area(self):
+        destination = printing._destination_rect(
+            612,
+            792,
+            800,
+            1100,
+            20,
+            30,
+            840,
+            1160,
+            100,
+            100,
+            (10, 20, 30, 40),
+        )
+
+        self.assertEqual(destination, (39, 99, 683, 883))
+
+    def test_zero_custom_margins_keep_the_driver_printable_area(self):
+        destination = printing._destination_rect(
+            100,
+            200,
+            800,
+            1000,
+            10,
+            20,
+            820,
+            1040,
+            100,
+            100,
+            (0, 0, 0, 0),
+        )
+
+        self.assertEqual(destination, (160, 20, 500, 1000))
+
+    def test_margins_larger_than_printable_area_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "lebih besar"):
+            printing._destination_rect(
+                100,
+                200,
+                800,
+                1000,
+                10,
+                20,
+                820,
+                1040,
+                100,
+                100,
+                (300, 0, 0, 0),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

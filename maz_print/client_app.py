@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import argparse
 import json
+import math
 import os
 import socket
 import subprocess
@@ -24,6 +25,7 @@ from .protocol import (
     PRINTER_QUEUE_NAME,
     pair_with_host,
     parse_host,
+    set_next_print_margins,
     submit_pdf,
 )
 from .startup import (
@@ -183,6 +185,13 @@ class ClientApp:
             value=selected_document or "Belum ada dokumen dipilih"
         )
         self.printer_status = tk.StringVar(value="Printer Windows belum diperiksa")
+        saved_margins = self.config.get("print_margins_mm", {})
+        if not isinstance(saved_margins, dict):
+            saved_margins = {}
+        self.margin_vars = {
+            field: tk.StringVar(value=str(saved_margins.get(field, "0")))
+            for field in ("left", "top", "right", "bottom")
+        }
         self.legacy_autostart_enabled = is_autostart_enabled(LEGACY_APP_ID)
         self.autostart_var = tk.BooleanVar(
             value=is_autostart_enabled(APP_ID) or self.legacy_autostart_enabled
@@ -287,6 +296,36 @@ class ClientApp:
         ttk.Button(printer, text="Hapus printer", command=self.remove_printer).grid(row=2, column=1, sticky="w", padx=(8, 0))
         ttk.Label(printer, textvariable=self.printer_status, style="Muted.TLabel").grid(row=3, column=0, columnspan=2, sticky="w", pady=(9, 0))
 
+        margins = ttk.Frame(sections, style="Card.TFrame", padding=16)
+        sections.add(margins, text="Margin cetak")
+        ttk.Label(
+            margins,
+            text="Atur margin untuk satu pekerjaan cetak Windows berikutnya",
+            style="CardTitle.TLabel",
+        ).grid(row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(
+            margins,
+            text="Nilai 0–100 mm diukur dari tepi kertas. Berlaku untuk job IPP berikutnya dari laptop ini (5 menit) dan mengikuti ukuran kertas aktif di Server. Area minimum printer tetap berlaku.",
+            style="Muted.TLabel",
+            wraplength=560,
+        ).grid(row=1, column=0, columnspan=4, sticky="w", pady=(5, 12))
+        for column, field in enumerate(("left", "top", "right", "bottom")):
+            ttk.Label(
+                margins,
+                text={"left": "Kiri", "top": "Atas", "right": "Kanan", "bottom": "Bawah"}[field],
+                style="Card.TLabel",
+            ).grid(row=2, column=column, sticky="w", padx=(0, 8))
+            ttk.Entry(
+                margins, textvariable=self.margin_vars[field], width=10
+            ).grid(row=3, column=column, sticky="ew", padx=(0, 8))
+            margins.columnconfigure(column, weight=1)
+        ttk.Button(
+            margins,
+            text="Gunakan untuk cetakan berikutnya",
+            style="Primary.TButton",
+            command=self.apply_margins_to_next_job,
+        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(14, 0))
+
     def _address(self) -> HostAddress:
         return parse_host(self.host_var.get())
 
@@ -373,6 +412,42 @@ class ClientApp:
         self.status_var.set(f"Terhubung ke {address.host}. Server menyimpan IP client ini untuk akses cetak.")
         self.code_var.set("")
         messagebox.showinfo("Pairing berhasil", "Client terdaftar. Anda dapat memasang antrean IPP atau mengirim dokumen.")
+
+    def apply_margins_to_next_job(self) -> None:
+        try:
+            address = self._address()
+            if not self.config.get("paired"):
+                raise GatewayError("Hubungkan client dengan server terlebih dahulu.")
+            values = []
+            for field in ("left", "top", "right", "bottom"):
+                raw_value = self.margin_vars[field].get().strip().replace(",", ".")
+                try:
+                    value = float(raw_value)
+                except ValueError as error:
+                    raise ValueError(f"Margin {field} harus berupa angka dalam mm.") from error
+                if not math.isfinite(value) or not 0 <= value <= 100:
+                    raise ValueError(f"Margin {field} harus antara 0 dan 100 mm.")
+                values.append(value)
+            margins_mm = (values[0], values[1], values[2], values[3])
+            set_next_print_margins(address, margins_mm)
+        except (ValueError, GatewayError, OSError) as error:
+            messagebox.showerror("Margin cetak", str(error))
+            return
+        self.config["print_margins_mm"] = dict(
+            zip(("left", "top", "right", "bottom"), margins_mm)
+        )
+        try:
+            save_config(self.config)
+        except OSError as error:
+            messagebox.showwarning(
+                "Margin cetak",
+                f"Margin siap untuk job berikutnya, tetapi nilai belum tersimpan di Client:\n{error}",
+            )
+        self.status_var.set("Margin disiapkan untuk job cetak berikutnya dari laptop ini.")
+        messagebox.showinfo(
+            "Margin cetak disiapkan",
+            "Margin akan digunakan satu kali pada job IPP berikutnya dari laptop ini. Cetak dalam 5 menit.",
+        )
 
     def install_printer(self) -> None:
         try:

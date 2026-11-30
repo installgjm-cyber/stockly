@@ -76,6 +76,101 @@ class GatewayTests(unittest.TestCase):
             thread.join(timeout=5)
             state.print_queue._queue.put(None)
 
+    def test_custom_margins_apply_once_to_the_next_ipp_job_from_that_client(self):
+        state = GatewayState(
+            "Test printer", paired_clients={"127.0.0.1": "test-client"}
+        )
+        with patch("maz_print.printing.print_document") as print_document:
+            server = GatewayHTTPServer(("127.0.0.1", 0), state)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", server.server_port, timeout=5
+            )
+            try:
+                margins = json.dumps({
+                    "left": 5,
+                    "top": 8,
+                    "right": 5,
+                    "bottom": 8,
+                })
+                connection.request(
+                    "POST",
+                    "/api/print-margins",
+                    body=margins,
+                    headers={"Content-Type": "application/json"},
+                )
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertTrue(json.loads(response.read())["configured"])
+
+                for request_id in (51, 52):
+                    request = ipp_request(
+                        ipp.OP_PRINT_JOB,
+                        request_id,
+                        [
+                            (ipp.TAG_MIME, "document-format", b"application/pdf"),
+                            (ipp.TAG_NAME, "job-name", f"job-{request_id}".encode()),
+                        ],
+                        PDF,
+                    )
+                    connection.request(
+                        "POST",
+                        "/ipp/print",
+                        body=request,
+                        headers={"Content-Type": "application/ipp"},
+                    )
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    response.read()
+                    state.print_queue._queue.join()
+
+                self.assertEqual(
+                    print_document.call_args_list[0].args[-1],
+                    (5.0, 8.0, 5.0, 8.0),
+                )
+                self.assertIsNone(print_document.call_args_list[1].args[-1])
+            finally:
+                connection.close()
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+                state.print_queue._queue.put(None)
+
+    def test_margin_api_rejects_values_outside_supported_range(self):
+        state = GatewayState(
+            "Test printer", paired_clients={"127.0.0.1": "test-client"}
+        )
+        server = GatewayHTTPServer(("127.0.0.1", 0), state)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", server.server_port, timeout=5
+        )
+        try:
+            connection.request(
+                "POST",
+                "/api/print-margins",
+                body=json.dumps({
+                    "left": 101,
+                    "top": 0,
+                    "right": 0,
+                    "bottom": 0,
+                }),
+                headers={"Content-Type": "application/json"},
+            )
+            response = connection.getresponse()
+
+            self.assertEqual(response.status, 400)
+            self.assertIn("antara 0 dan 100 mm", response.read().decode("utf-8"))
+            self.assertIsNone(state.consume_next_print_margins("127.0.0.1"))
+        finally:
+            connection.close()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+            state.print_queue._queue.put(None)
+
     def test_ipp_attributes_and_pdf_and_png_jobs_are_served_to_paired_client(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
         with patch("maz_print.printing.print_document") as print_document:
@@ -128,7 +223,7 @@ class GatewayTests(unittest.TestCase):
                 self.assertGreater(job_id, 0)
                 state.print_queue._queue.join()
                 print_document.assert_called_once_with(
-                    PDF, "Test printer", "test.pdf", 4, "color"
+                    PDF, "Test printer", "test.pdf", 4, "color", None
                 )
                 self.assertEqual(state.print_queue.get_job(job_id).status, "Selesai")
 
@@ -155,7 +250,7 @@ class GatewayTests(unittest.TestCase):
                 state.print_queue._queue.join()
                 self.assertEqual(
                     print_document.call_args_list[-1].args,
-                    (png, "Test printer", "test.png", None, None),
+                    (png, "Test printer", "test.png", None, None, None),
                 )
             finally:
                 connection.close()
@@ -245,6 +340,9 @@ class GatewayTests(unittest.TestCase):
 
     def test_create_job_then_chunked_send_document_finishes_pdf_job(self):
         state = GatewayState("Test printer", paired_clients={"127.0.0.1": "test-client"})
+        state.set_next_print_margins(
+            "127.0.0.1", (5.0, 8.0, 5.0, 8.0)
+        )
         with patch("maz_print.printing.print_document") as print_document:
             server = GatewayHTTPServer(("127.0.0.1", 0), state)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -308,7 +406,12 @@ class GatewayTests(unittest.TestCase):
                 self.assertEqual(send_response.operation, ipp.STATUS_OK)
                 state.print_queue._queue.join()
                 print_document.assert_called_once_with(
-                    PDF, "Test printer", "Windows document", 3, "monochrome"
+                    PDF,
+                    "Test printer",
+                    "Windows document",
+                    3,
+                    "monochrome",
+                    (5.0, 8.0, 5.0, 8.0),
                 )
                 self.assertEqual(state.print_queue.get_job(job_id).status, "Selesai")
             finally:
