@@ -10,9 +10,10 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
 
+from .discovery import LocalPrinterAdvertiser
 from .printing import installed_printers
-from .server import GatewayHTTPServer, GatewayState, local_ipv4_addresses
 from .protocol import PORT
+from .server import GatewayHTTPServer, GatewayState, local_ipv4_addresses
 from .startup import (
     disable_autostart,
     enable_autostart,
@@ -20,6 +21,7 @@ from .startup import (
     migrate_legacy_autostart,
 )
 from .tray import app_asset_path, app_logo_photo, create_tray
+from zeroconf import Error as ZeroconfError
 
 APP_TITLE = "Maz-Print Server"
 APP_ID = "MazPrintServer"
@@ -65,6 +67,7 @@ class HostApp:
         self.gateway: GatewayState | None = None
         self.http_server: GatewayHTTPServer | None = None
         self.server_thread: threading.Thread | None = None
+        self.printer_advertiser: LocalPrinterAdvertiser | None = None
         self.is_running = False
         self.client_last_seen: dict[str, float] = {}
         self.printers = installed_printers()
@@ -290,12 +293,35 @@ class HostApp:
             )
             return
         self.is_running = True
-        self.status_var.set(f"Berjalan · port {PORT}")
+        discovery_status = "· pencarian otomatis aktif"
+        try:
+            self.printer_advertiser = LocalPrinterAdvertiser(
+                local_ipv4_addresses(), printer_name, PORT
+            )
+            self.printer_advertiser.start()
+        except (OSError, RuntimeError, ValueError, ZeroconfError) as error:
+            self.printer_advertiser = None
+            self.gateway.log(f"Penemuan printer lokal tidak tersedia: {error}")
+            discovery_status = "· pencarian otomatis tidak aktif"
+            messagebox.showwarning(
+                "Pencarian otomatis tidak tersedia",
+                f"Server tetap berjalan, tetapi client perlu memasukkan IP secara manual.\n\n{error}",
+            )
+        self.status_var.set(f"Berjalan · port {PORT} {discovery_status}")
         self.start_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
         self._persist()
 
     def stop_server(self) -> None:
+        if self.printer_advertiser:
+            try:
+                self.printer_advertiser.close()
+            except (OSError, ZeroconfError) as error:
+                messagebox.showwarning(
+                    "Penemuan lokal belum berhenti",
+                    f"Layanan cetak dihentikan, tetapi mDNS belum berhasil ditutup.\n\n{error}",
+                )
+            self.printer_advertiser = None
         if self.http_server:
             self.http_server.shutdown()
             self.http_server.server_close()

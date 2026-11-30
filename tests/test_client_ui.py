@@ -3,9 +3,29 @@ import unittest
 from tkinter import ttk
 
 from maz_print.client_app import ClientApp
+from maz_print.discovery import DiscoveredServer
 
 
 class ClientUITests(unittest.TestCase):
+    def test_discovered_local_server_fills_the_address_field(self):
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            app = ClientApp.__new__(ClientApp)
+            app.host_var = tk.StringVar(root)
+            app.status_var = tk.StringVar(root)
+            app._discovering_servers = True
+
+            app._discovery_finished(
+                [DiscoveredServer("192.168.1.20", 8765, "server", "Epson L3210")]
+            )
+
+            self.assertEqual(app.host_var.get(), "192.168.1.20")
+            self.assertIn("masukkan kode pairing", app.status_var.get())
+            self.assertFalse(app._discovering_servers)
+        finally:
+            root.destroy()
+
     def test_document_upload_tab_is_the_default_visible_tab(self):
         root = tk.Tk()
         root.withdraw()
@@ -27,6 +47,10 @@ class ClientUITests(unittest.TestCase):
             self.assertTrue(any(
                 isinstance(child, tk.Label) and child.cget("image")
                 for child in header.winfo_children()
+            ))
+            self.assertTrue(any(
+                isinstance(child, ttk.Button) and child.cget("text") == "Cari server"
+                for child in outer.winfo_children()[1].winfo_children()
             ))
             notebook = next(
                 child

@@ -30,13 +30,13 @@ Executable ini belum ditandatangani dengan sertifikat code-signing, sehingga Win
 1. Sambungkan Epson L3210 via USB, pasang driver resmi Epson, lalu pastikan printer dapat mencetak tes dari laptop server.
 2. Jalankan `Maz-Print-Server.exe`, pilih antrean lokal Epson L3210, lalu klik **Jalankan server**.
 3. Jika Windows Firewall meminta izin, izinkan Maz-Print hanya pada jaringan **Private**.
-4. Catat alamat IPv4 dan kode pairing yang ditampilkan. Bagikan hanya ke laptop client yang dipercaya.
+4. Catat kode pairing yang ditampilkan. Server akan ditemukan otomatis oleh Client di jaringan lokal; bagikan kode hanya ke laptop client yang dipercaya. Alamat IPv4 tetap dapat dimasukkan manual jika discovery diblokir.
 5. Centang **Mulai otomatis saat login Windows** untuk menjalankan server di background setiap kali pengguna login. Tutup jendela server untuk menyembunyikannya ke system tray; pilih **Keluar** dari menu ikon tray jika ingin menghentikan server.
 
 ## Menyiapkan setiap laptop client
 
 1. Pastikan laptop tersambung ke jaringan privat/router yang sama.
-2. Jalankan `Maz-Print-Client.exe`, masukkan alamat server dan kode pairing, lalu klik **Hubungkan**.
+2. Jalankan `Maz-Print-Client.exe`, klik **Cari server** agar alamat server ditemukan di jaringan lokal, masukkan kode pairing, lalu klik **Hubungkan**. Jika multicast mDNS diblokir router/firewall, masukkan alamat IPv4 server secara manual.
 3. Centang **Jalankan otomatis saat login Windows dan tetap di system tray** supaya client standby di background. Client akan tersimpan di profil pengguna dan dijalankan kembali saat login.
 4. Jalankan client sebagai administrator saat memilih **Pasang printer IPP**. Pada Windows 11 yang menyediakan `Add-Printer -IppURL`, antrean dipasang otomatis; ini tidak memasang driver Epson di setiap client.
 5. Pada Windows 10 yang tidak menyediakan pemasangan IPP otomatis, client membuka pengaturan printer. Coba tambahkan URL `http://ALAMAT-SERVER:8765/ipp/print` menggunakan opsi printer Internet/IPP dan driver **Microsoft IPP Class Driver**. Jangan pilih koneksi SMB. Jika versi Windows tidak menerima URL itu, gunakan pengiriman PDF di bawah.
@@ -65,7 +65,8 @@ Jika alamat IP server berubah, pasangkan ulang client dengan alamat baru. Reserv
 - Jalur aplikasi client menerima PDF, DOCX, XLSX, CSV, JPG, dan JPEG hingga 50 MB; hasil konversi dibatasi maksimal 300 halaman. DOCX/XLSX/CSV memerlukan Microsoft Office terpasang di laptop client.
 - Antrean IPP menerima PDF, XPS/OXPS, JPEG, PNG, dan otomatis mencoba format dokumen lain yang dapat dibaca MuPDF. Perilaku dialog Print tetap bergantung pada format yang dikirim Windows IPP Class Driver; format yang tidak dikenal renderer ditolak.
 - Untuk memeriksa antrean Windows yang berstatus Error, lihat kolom Detail job di server. Format yang tidak didukung dicatat sebagai job Gagal beserta MIME, ukuran payload, dan 16 byte pertama dalam bentuk hex bila signature tidak dikenali. Isi dokumen tidak disimpan.
-- Versi awal belum menemukan host otomatis, belum menggunakan TLS, dan pairing IPP membatasi client berdasarkan alamat IP lokal yang terdaftar. Gunakan hanya pada jaringan privat tepercaya; jangan lakukan port-forwarding ke internet atau jalankan pada Wi-Fi publik.
+- Versi ini belum menggunakan TLS, dan pairing IPP membatasi client berdasarkan alamat IP lokal yang terdaftar. Gunakan hanya pada jaringan privat tepercaya; jangan lakukan port-forwarding ke internet atau jalankan pada Wi-Fi publik.
+- Penemuan server otomatis menggunakan mDNS pada UDP 5353 di jaringan lokal. Fitur ini tidak menggunakan cloud; izinkan trafik Maz-Print hanya pada jaringan **Private**. Jika jaringan memblokir multicast, gunakan alamat IP server manual.
 - Pengujian end-to-end dengan printer USB Epson L3210 dan pemasangan IPP pada 10 laptop Windows 10/11 perlu dilakukan di jaringan pengguna. Lingkungan build tidak memiliki printer tersebut; karena itu dukungan dialog Print pada Windows 10 belum terverifikasi.
 
 ## Struktur pengembangan

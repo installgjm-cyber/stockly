@@ -6,13 +6,17 @@ import json
 import os
 import socket
 import subprocess
+import threading
 import tkinter as tk
 import urllib.error
 import urllib.request
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from zeroconf import Error as ZeroconfError
+
 from .documents import SUPPORTED_EXTENSIONS, convert_to_pdf
+from .discovery import DiscoveredServer, discover_servers
 from .protocol import (
     GatewayError,
     HostAddress,
@@ -168,6 +172,7 @@ class ClientApp:
         self.root.configure(bg="#f4f6fb")
         self.config = load_config()
         self.background = background
+        self._discovering_servers = False
         self.host_var = tk.StringVar(value=self.config.get("host", ""))
         self.code_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Belum terhubung")
@@ -231,6 +236,7 @@ class ClientApp:
         ttk.Entry(pairing, textvariable=self.host_var, width=28).grid(row=2, column=0, sticky="ew")
         ttk.Label(pairing, text="Kode 8 angka", style="Card.TLabel").grid(row=1, column=1, sticky="w", padx=(10, 0), pady=(12, 5))
         ttk.Entry(pairing, textvariable=self.code_var, width=13, show="•").grid(row=2, column=1, sticky="ew", padx=(10, 0))
+        ttk.Button(pairing, text="Cari server", command=self.discover_server).grid(row=1, column=2, sticky="w", padx=(10, 0), pady=(12, 5))
         ttk.Button(pairing, text="Hubungkan", style="Primary.TButton", command=self.pair).grid(row=2, column=2, padx=(10, 0))
         ttk.Label(pairing, textvariable=self.status_var, style="Muted.TLabel").grid(row=3, column=0, columnspan=3, sticky="w", pady=(10, 0))
         pairing.columnconfigure(0, weight=1)
@@ -283,6 +289,45 @@ class ClientApp:
 
     def _address(self) -> HostAddress:
         return parse_host(self.host_var.get())
+
+    def discover_server(self) -> None:
+        if self._discovering_servers:
+            return
+        self._discovering_servers = True
+        self.status_var.set("Mencari server Maz-Print di jaringan lokal…")
+        threading.Thread(target=self._discover_servers, daemon=True).start()
+
+    def _discover_servers(self) -> None:
+        try:
+            servers = discover_servers()
+        except (OSError, RuntimeError, ValueError, ZeroconfError) as error:
+            self.root.after(0, self._discovery_failed, str(error))
+            return
+        self.root.after(0, self._discovery_finished, servers)
+
+    def _discovery_failed(self, message: str) -> None:
+        self._discovering_servers = False
+        self.status_var.set("Pencarian server gagal.")
+        messagebox.showerror("Pencarian server gagal", message)
+
+    def _discovery_finished(self, servers: list[DiscoveredServer]) -> None:
+        self._discovering_servers = False
+        if not servers:
+            self.status_var.set("Server tidak ditemukan; pastikan server dan jaringan lokal aktif.")
+            return
+        if len(servers) > 1:
+            choices = "\n".join(
+                f"{server.server_name} · {server.printer_name} · {server.host}"
+                for server in servers
+            )
+            self.status_var.set("Beberapa server ditemukan; masukkan IP server yang diinginkan.")
+            messagebox.showinfo("Beberapa server ditemukan", choices)
+            return
+        server = servers[0]
+        self.host_var.set(server.host)
+        self.status_var.set(
+            f"Server {server.server_name} ditemukan · masukkan kode pairing."
+        )
 
     def toggle_autostart(self) -> None:
         try:
